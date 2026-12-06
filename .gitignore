@@ -46,3 +46,9 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Backend NestJS
+backend/node_modules/
+backend/dist/
+backend/.env
+backend/uploads/

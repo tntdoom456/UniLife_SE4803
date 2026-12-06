@@ -1,0 +1,117 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
+// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String   @id @default(uuid())
+  name         String
+  email        String   @unique
+  nim          String?  @unique
+  passwordHash String   @map("password_hash")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  schedules       Schedule[]
+  customTags      CustomTag[]
+  materialFolders MaterialFolder[]
+  materials       Material[]
+  wellnessLogs    WellnessLog[]
+
+  @@map("users")
+}
+
+model Schedule {
+  id             String   @id @default(uuid())
+  userId         String   @map("user_id")
+  subject        String
+  location       String   @default("")
+  category       String   @default("Kuliah")
+  startTime      DateTime @map("start_time")
+  endTime        DateTime @map("end_time")
+  recurrenceRule String?  @map("recurrence_rule")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, startTime])
+  @@map("schedules")
+}
+
+model CustomTag {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  name      String
+  colorHex  String   @map("color_hex") // Format: "#FF00BCD4"
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, name])
+  @@map("custom_tags")
+}
+
+model MaterialFolder {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  name      String
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  materials Material[]
+
+  @@unique([userId, name])
+  @@map("material_folders")
+}
+
+model Material {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  folderId  String?  @map("folder_id") // null = file di luar folder (unorganizedFiles)
+  fileName  String   @map("file_name")
+  fileUrl   String   @map("file_url")
+  mimeType  String   @map("mime_type")
+  fileSize  Int      @map("file_size")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user   User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  folder MaterialFolder? @relation(fields: [folderId], references: [id], onDelete: Cascade)
+
+  @@index([userId, folderId])
+  @@map("materials")
+}
+
+model WellnessLog {
+  id                  String   @id @default(uuid())
+  userId              String   @map("user_id")
+  logDate             String   @map("log_date") // Format: "YYYY-MM-DD"
+  mood                String   @default("Biasa")
+  waterGlasses        Int      @default(0) @map("water_glasses")
+  sleepHours          Float    @default(7.0) @map("sleep_hours")
+  sleepReminderActive Boolean  @default(true) @map("sleep_reminder_active")
+  hadBreakfast        Boolean  @default(false) @map("had_breakfast")
+  hadLunch            Boolean  @default(false) @map("had_lunch")
+  hadDinner           Boolean  @default(false) @map("had_dinner")
+  mealsCount          Int      @default(0) @map("meals_count")
+  score               Int      @default(0)
+  note                String   @default("")
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, logDate])
+  @@map("wellness_logs")
+}
