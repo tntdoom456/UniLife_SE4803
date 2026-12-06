@@ -560,9 +560,7 @@ class SchedulePage extends GetView<ScheduleController> {
       '${waktu.minute.toString().padLeft(2, '0')}';
 }
 
-// ============================================================================
 // DIALOG TAMBAH TAG (STATEFULWIDGET — MENCEGAH FREEZE SAAT KLIK BATAL/TAMBAH)
-// ============================================================================
 class _TagResult {
   final String nama;
   final Color warna;
