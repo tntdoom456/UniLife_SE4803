@@ -6,6 +6,7 @@ import '../../../../core/route/app_routes.dart';
 import '../../../home/presentation/controllers/home_controller.dart';
 import '../../data/models/user_model.dart';
 import '../../data/repositories/auth_repository.dart';
+import '../../../schedule/presentation/controllers/schedule_controller.dart';
 
 class AuthController extends GetxController {
   final AuthRepository _authRepository = Get.find<AuthRepository>();
@@ -51,6 +52,9 @@ class AuthController extends GetxController {
 
       if (Get.isRegistered<HomeController>()) {
         Get.find<HomeController>().changePage(0);
+      }
+      if (Get.isRegistered<ScheduleController>()) {
+        Get.find<ScheduleController>().reloadAll();
       }
       Get.offAllNamed(Routes.HOME);
     } catch (e) {
@@ -106,6 +110,9 @@ class AuthController extends GetxController {
     currentUser.value = null;
     if (Get.isRegistered<HomeController>()) {
       Get.find<HomeController>().changePage(0);
+    }
+    if (Get.isRegistered<ScheduleController>()) {
+      await Get.find<ScheduleController>().clearLocalState();
     }
     Get.offAllNamed(Routes.LOGIN);
   }

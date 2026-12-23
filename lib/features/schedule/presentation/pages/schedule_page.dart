@@ -29,6 +29,11 @@ class SchedulePage extends GetView<ScheduleController> {
             ),
           ),
           IconButton(
+            icon: const Icon(Icons.refresh_rounded),
+            tooltip: 'Sinkronkan Jadwal',
+            onPressed: controller.reloadAll,
+          ),
+          IconButton(
             icon: const Icon(Icons.map_outlined),
             tooltip: 'Peta Kampus',
             onPressed: () => Get.toNamed('/map'),
@@ -50,7 +55,16 @@ class SchedulePage extends GetView<ScheduleController> {
                   return const SizedBox.shrink();
                 }
 
+                // Baca semua state reaktif langsung di sini agar Obx selalu melacak perubahannya
+                final activeFilter = controller.selectedCategoryFilter.value;
                 final filterList = ['Semua', ...controller.categories];
+                final tagColors = <String, Color>{
+                  for (final cat in filterList)
+                    cat: cat == 'Semua'
+                        ? Colors.blueAccent
+                        : controller.getCategoryColor(cat),
+                };
+
                 return Container(
                   height: 50,
                   color: const Color(0xFF1A1A1A),
@@ -85,11 +99,8 @@ class SchedulePage extends GetView<ScheduleController> {
                       }
 
                       final cat = filterList[index];
-                      final isSelected =
-                          controller.selectedCategoryFilter.value == cat;
-                      final color = cat == 'Semua'
-                          ? Colors.blueAccent
-                          : controller.getCategoryColor(cat);
+                      final isSelected = activeFilter == cat;
+                      final color = tagColors[cat] ?? Colors.blueAccent;
                       final isCustom =
                           cat != 'Semua' && !controller.isDefaultCategory(cat);
 
@@ -255,9 +266,8 @@ class SchedulePage extends GetView<ScheduleController> {
     BuildContext context, {
     Appointment? lama,
   }) async {
-    final masterLama = lama != null
-        ? controller.findMasterAppointment(lama)
-        : null;
+    final masterLama =
+        lama != null ? controller.findMasterAppointment(lama) : null;
 
     final baru = await showModalBottomSheet<Appointment>(
       context: context,
@@ -275,15 +285,17 @@ class SchedulePage extends GetView<ScheduleController> {
 
     if (baru != null) {
       await Future.delayed(const Duration(milliseconds: 250));
-      await controller.tambahAtauEditJadwal(baru, lama: masterLama);
+      final ok = await controller.tambahAtauEditJadwal(baru, lama: masterLama);
 
-      Get.snackbar(
-        'Sukses',
-        masterLama == null
-            ? 'Jadwal berhasil ditambahkan'
-            : 'Jadwal berhasil diperbarui',
-        snackPosition: SnackPosition.BOTTOM,
-      );
+      if (ok) {
+        Get.snackbar(
+          'Sukses',
+          masterLama == null
+              ? 'Jadwal berhasil ditambahkan'
+              : 'Jadwal berhasil diperbarui',
+          snackPosition: SnackPosition.BOTTOM,
+        );
+      }
     }
   }
 
@@ -550,8 +562,10 @@ class SchedulePage extends GetView<ScheduleController> {
     if (yakin == true) {
       if (sheetContext.mounted) Navigator.pop(sheetContext);
       await Future.delayed(const Duration(milliseconds: 220));
-      await controller.hapusJadwal(jadwal);
-      Get.snackbar('Berhasil', 'Jadwal berhasil dihapus');
+      final ok = await controller.hapusJadwal(jadwal);
+      if (ok) {
+        Get.snackbar('Berhasil', 'Jadwal berhasil dihapus');
+      }
     }
   }
 
@@ -587,7 +601,6 @@ class _TambahTagDialogState extends State<_TambahTagDialog> {
 
   @override
   void dispose() {
-    // Aman: dipanggil Flutter hanya setelah animasi dialog benar-benar selesai
     _tagCtrl.dispose();
     super.dispose();
   }
@@ -742,8 +755,6 @@ class _ScheduleCalendarBodyState extends State<_ScheduleCalendarBody> {
           return const Center(child: CircularProgressIndicator());
         }
 
-        // Gunakan DataSource ter-cache agar zoom tidak mem-parsing ulang jadwal
-        final dataSource = widget.controller.calendarDataSource.value;
         final intervalHeight = widget.controller.timeIntervalHeight.value;
 
         return SfCalendar(
@@ -837,7 +848,7 @@ class _ScheduleCalendarBodyState extends State<_ScheduleCalendarBody> {
               ),
             );
           },
-          dataSource: dataSource,
+          dataSource: widget.controller.calendarDataSource,
           onTap: (details) {
             if (details.appointments?.isNotEmpty == true) {
               widget.onTapAppointment(

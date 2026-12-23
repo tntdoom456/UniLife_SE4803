@@ -27,7 +27,7 @@ class AppPages {
     GetPage(
       name: Routes.MAP,
       page: () => const MapPage(),
-    ), // Map mungkin tidak butuh controller khusus
+    ),
     GetPage(
       name: Routes.SCHEDULE,
       page: () => const SchedulePage(),

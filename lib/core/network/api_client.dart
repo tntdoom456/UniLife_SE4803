@@ -49,6 +49,10 @@ class ApiClient {
   /// Ekstrak pesan error NestJS (mendukung string tunggal maupun array dari ValidationPipe)
   static String extractErrorMessage(Object error) {
     if (error is DioException) {
+      final statusCode = error.response?.statusCode ?? 0;
+      if (statusCode >= 500) {
+        return 'Server sedang bermasalah atau database tidak aktif. Coba lagi nanti.';
+      }
       final data = error.response?.data;
       if (data is Map<String, dynamic>) {
         final msg = data['message'];
