@@ -1,23 +1,33 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
-import 'package:unilife/core/route/app_pages.dart';
-import 'core/theme/app_theme.dart';
 import 'core/bindings/main_binding.dart';
+import 'core/network/api_client.dart';
+import 'core/network/token_storage.dart';
+import 'core/route/app_pages.dart';
+import 'core/route/app_routes.dart';
+import 'core/theme/app_theme.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const UniLifeApp());
+
+  final tokenStorage = Get.put<TokenStorage>(TokenStorage(), permanent: true);
+  Get.put<ApiClient>(ApiClient(tokenStorage), permanent: true);
+
+  final loggedIn = await tokenStorage.hasToken();
+  runApp(UniLifeApp(initialRoute: loggedIn ? Routes.HOME : Routes.LOGIN));
 }
 
 class UniLifeApp extends StatelessWidget {
-  const UniLifeApp({super.key});
+  final String initialRoute;
+
+  const UniLifeApp({super.key, required this.initialRoute});
 
   @override
   Widget build(BuildContext context) {
     return GetMaterialApp(
       title: 'UniLife',
       theme: AppTheme.darkTheme,
-      initialRoute: AppPages.INITIAL,
+      initialRoute: initialRoute,
       getPages: AppPages.routes,
       initialBinding: MainBinding(),
       debugShowCheckedModeBanner: false,
