@@ -176,7 +176,7 @@ class WellnessPage extends GetView<WellnessController> {
                             ),
                             SizedBox(width: 6),
                             Text(
-                              'Afirmasi & Motivasi (REST API)',
+                              'Afirmasi & Motivasi',
                               style: TextStyle(
                                 color: Colors.white70,
                                 fontSize: 12,

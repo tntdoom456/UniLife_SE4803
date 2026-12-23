@@ -6,11 +6,16 @@ import '../../features/schedule/presentation/pages/map_page.dart';
 import '../../features/schedule/presentation/pages/schedule_page.dart';
 import '../../features/materials/presentation/pages/materials_page.dart';
 import '../../features/wellness/presentation/pages/wellness_page.dart';
+import '../../features/auth/presentation/pages/splash_page.dart';
 
 class AppPages {
-  static const INITIAL = Routes.HOME; 
+  static const INITIAL = Routes.SPLASH;
   
   static final routes = [
+    GetPage(
+      name: Routes.SPLASH,
+      page: () => const SplashPage(),
+    ),
     GetPage(
       name: Routes.HOME,
       page: () => const HomePage(),
@@ -22,7 +27,7 @@ class AppPages {
     GetPage(
       name: Routes.MAP,
       page: () => const MapPage(),
-    ), // Map mungkin tidak butuh controller khusus
+    ),
     GetPage(
       name: Routes.SCHEDULE,
       page: () => const SchedulePage(),

@@ -1,12 +1,23 @@
 import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:syncfusion_flutter_calendar/calendar.dart';
 
+import '../../../../core/network/api_client.dart';
+import '../../../../core/network/token_storage.dart';
+import '../../data/models/schedule_model.dart';
+import '../../data/repositories/schedule_repository.dart';
+
 class ScheduleDataSource extends CalendarDataSource {
   ScheduleDataSource(List<Appointment> data) {
-    appointments = data;
+    appointments = List<Appointment>.from(data);
+  }
+
+  void setAppointments(List<Appointment> newData) {
+    appointments = List<Appointment>.from(newData);
+    notifyListeners(CalendarDataSourceAction.reset, appointments!);
   }
 }
 
@@ -21,12 +32,17 @@ class ConflictDetail {
 }
 
 class ScheduleController extends GetxController {
-  // Daftar jadwal utama (dipakai juga oleh HomePage & WellnessPage)
+  final ScheduleRepository _repository = Get.find<ScheduleRepository>();
+  final TokenStorage _tokenStorage = Get.find<TokenStorage>();
+
+  static const _cacheSchedulesKey = 'daftar_jadwal_v2';
+  static const _cacheTagsKey = 'daftar_tag_kustom_v2';
+
   var jadwal = <Appointment>[].obs;
   var isLoading = true.obs;
+  var isOfflineCache = false.obs;
 
-  // DataSource ter-cache: hanya berubah saat jadwal/filter berubah, BUKAN saat zoom
-  var calendarDataSource = ScheduleDataSource(const []).obs;
+  final ScheduleDataSource calendarDataSource = ScheduleDataSource(const []);
 
   static const List<String> defaultCategories = [
     'Kuliah',
@@ -45,6 +61,7 @@ class ScheduleController extends GetxController {
   ].obs;
 
   var customCategoryColors = <String, int>{}.obs;
+  final Map<String, String> _customTagIds = <String, String>{};
   var selectedCategoryFilter = 'Semua'.obs;
 
   var timeIntervalHeight = 60.0.obs;
@@ -64,12 +81,32 @@ class ScheduleController extends GetxController {
   @override
   void onInit() {
     super.onInit();
-    _initData();
+    reloadAll();
   }
 
-  Future<void> _initData() async {
+  /// Dipanggil saat startup, tombol refresh, atau setelah login akun baru
+  Future<void> reloadAll() async {
     await muatKategoriKustom();
     await muatJadwal();
+  }
+
+  /// Dipanggil saat logout agar data akun lama tidak terbawa ke akun berikutnya
+  Future<void> clearLocalState() async {
+    jadwal.clear();
+    _conflictingSlotKeys.clear();
+    _customTagIds.clear();
+    customCategoryColors.clear();
+    categories.value = [...defaultCategories];
+    selectedCategoryFilter.value = 'Semua';
+    isOfflineCache.value = false;
+    _perbaruiDataSource();
+
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_cacheSchedulesKey);
+    await prefs.remove(_cacheTagsKey);
+    await prefs.remove('daftar_jadwal');
+    await prefs.remove('daftar_tag_kustom');
+    await prefs.remove('warna_tag_kustom');
   }
 
   // MANAJEMEN TAG / KATEGORI
@@ -119,30 +156,57 @@ class ScheduleController extends GetxController {
   }
 
   void _perbaruiDataSource() {
-    calendarDataSource.value = ScheduleDataSource(filteredJadwal);
+    calendarDataSource.setAppointments(filteredJadwal);
+  }
+
+  void _applyTagsList(List<CustomTagModel> tags) {
+    _customTagIds.clear();
+    final newColors = <String, int>{};
+    final merged = <String>[...defaultCategories];
+
+    for (final tag in tags) {
+      if (tag.name.isEmpty) continue;
+      _customTagIds[tag.name] = tag.id;
+      newColors[tag.name] = tag.colorValue;
+      if (!merged.contains(tag.name)) {
+        merged.add(tag.name);
+      }
+    }
+
+    customCategoryColors.value = newColors;
+    categories.value = merged;
+  }
+
+  Future<void> _simpanCacheTags(List<CustomTagModel> tags) async {
+    final prefs = await SharedPreferences.getInstance();
+    final encoded = jsonEncode(tags.map((t) => t.toMap()).toList());
+    await prefs.setString(_cacheTagsKey, encoded);
+  }
+
+  Future<void> _muatCacheTags() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_cacheTagsKey);
+    if (raw == null) return;
+
+    final list = jsonDecode(raw) as List;
+    final tags = list
+        .map((e) => CustomTagModel.fromMap(Map<String, dynamic>.from(e)))
+        .toList();
+    _applyTagsList(tags);
   }
 
   Future<void> muatKategoriKustom() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final savedTags = prefs.getStringList('daftar_tag_kustom') ?? [];
-      final savedColorsRaw = prefs.getString('warna_tag_kustom');
-
-      if (savedColorsRaw != null) {
-        final decoded = Map<String, dynamic>.from(jsonDecode(savedColorsRaw));
-        customCategoryColors.value =
-            decoded.map((k, v) => MapEntry(k, (v as num).toInt()));
+      if (await _tokenStorage.hasToken()) {
+        final remoteTags = await _repository.getCustomTags();
+        _applyTagsList(remoteTags);
+        await _simpanCacheTags(remoteTags);
+        return;
       }
-
-      final merged = <String>[...defaultCategories];
-      for (final tag in savedTags) {
-        if (!merged.contains(tag)) {
-          merged.add(tag);
-        }
-      }
-      categories.value = merged;
+      await _muatCacheTags();
     } catch (e) {
-      debugPrint('Gagal memuat tag kustom: $e');
+      debugPrint('Gagal memuat tag dari server, pakai cache: $e');
+      await _muatCacheTags();
     }
   }
 
@@ -150,49 +214,91 @@ class ScheduleController extends GetxController {
     final clean = namaTag.trim();
     if (clean.isEmpty) return false;
 
-    final sudahAda =
-        categories.any((c) => c.toLowerCase() == clean.toLowerCase());
+    final sudahAda = categories.any(
+      (c) => c.toLowerCase() == clean.toLowerCase(),
+    );
     if (sudahAda) {
       Get.snackbar('Perhatian', 'Tag "$clean" sudah ada.');
       return false;
     }
 
-    categories.add(clean);
-    customCategoryColors[clean] = warna.toARGB32();
-    categories.refresh();
-    customCategoryColors.refresh();
+    try {
+      final created = await _repository.createCustomTag(
+        name: clean,
+        colorHex: CustomTagModel.colorToHex(warna),
+      );
 
-    final prefs = await SharedPreferences.getInstance();
-    final customOnly =
-        categories.where((c) => !defaultCategories.contains(c)).toList();
-    await prefs.setStringList('daftar_tag_kustom', customOnly);
-    await prefs.setString(
-      'warna_tag_kustom',
-      jsonEncode(customCategoryColors),
-    );
-    return true;
+      _customTagIds[created.name] = created.id;
+      categories.add(created.name);
+      customCategoryColors[created.name] = created.colorValue;
+      categories.refresh();
+      customCategoryColors.refresh();
+
+      await _simpanCacheTags(
+        _customTagIds.entries
+            .map(
+              (e) => CustomTagModel(
+                id: e.value,
+                name: e.key,
+                colorHex: CustomTagModel.colorToHex(
+                  Color(customCategoryColors[e.key] ?? warna.toARGB32()),
+                ),
+              ),
+            )
+            .toList(),
+      );
+      return true;
+    } catch (e) {
+      Get.snackbar(
+        'Gagal Menambah Tag',
+        ApiClient.extractErrorMessage(e),
+        snackPosition: SnackPosition.BOTTOM,
+      );
+      return false;
+    }
   }
 
   Future<void> hapusKategoriKustom(String namaTag) async {
     if (defaultCategories.contains(namaTag)) return;
 
-    categories.remove(namaTag);
-    customCategoryColors.remove(namaTag);
-    if (selectedCategoryFilter.value == namaTag) {
-      selectedCategoryFilter.value = 'Semua';
-      _perbaruiDataSource();
-    }
-    categories.refresh();
-    customCategoryColors.refresh();
+    final tagId = _customTagIds[namaTag];
+    if (tagId == null || tagId.isEmpty) return;
 
-    final prefs = await SharedPreferences.getInstance();
-    final customOnly =
-        categories.where((c) => !defaultCategories.contains(c)).toList();
-    await prefs.setStringList('daftar_tag_kustom', customOnly);
-    await prefs.setString(
-      'warna_tag_kustom',
-      jsonEncode(customCategoryColors),
-    );
+    try {
+      await _repository.deleteCustomTag(tagId);
+
+      _customTagIds.remove(namaTag);
+      categories.remove(namaTag);
+      customCategoryColors.remove(namaTag);
+      if (selectedCategoryFilter.value == namaTag) {
+        selectedCategoryFilter.value = 'Semua';
+        _perbaruiDataSource();
+      }
+      categories.refresh();
+      customCategoryColors.refresh();
+
+      await _simpanCacheTags(
+        _customTagIds.entries
+            .map(
+              (e) => CustomTagModel(
+                id: e.value,
+                name: e.key,
+                colorHex: CustomTagModel.colorToHex(
+                  Color(
+                    customCategoryColors[e.key] ?? Colors.pinkAccent.toARGB32(),
+                  ),
+                ),
+              ),
+            )
+            .toList(),
+      );
+    } catch (e) {
+      Get.snackbar(
+        'Gagal Menghapus Tag',
+        ApiClient.extractErrorMessage(e),
+        snackPosition: SnackPosition.BOTTOM,
+      );
+    }
   }
 
   // FORMAT TANGGAL & ATURAN PERULANGAN VALID
@@ -295,13 +401,15 @@ class ScheduleController extends GetxController {
     } else if (rule.contains('FREQ=WEEKLY')) {
       freqText = hari.isNotEmpty ? 'Setiap hari $hari' : 'Setiap Minggu';
     } else if (rule.contains('FREQ=MONTHLY')) {
-      freqText =
-          startTime != null ? 'Setiap tgl ${startTime.day}' : 'Setiap Bulan';
+      freqText = startTime != null
+          ? 'Setiap tgl ${startTime.day}'
+          : 'Setiap Bulan';
     }
 
     final countMatch = RegExp(r'COUNT=(\d+)').firstMatch(rule);
-    final countText =
-        countMatch != null ? '${countMatch.group(1)}x' : 'Terus-menerus';
+    final countText = countMatch != null
+        ? '${countMatch.group(1)}x'
+        : 'Terus-menerus';
 
     if (startTime != null) {
       return '$freqText ($countText), mulai ${formatTanggalLengkap(startTime)}';
@@ -335,13 +443,17 @@ class ScheduleController extends GetxController {
   }
 
   void zoomIn() {
-    timeIntervalHeight.value =
-        (timeIntervalHeight.value + 15.0).clamp(30.0, 140.0);
+    timeIntervalHeight.value = (timeIntervalHeight.value + 15.0).clamp(
+      30.0,
+      140.0,
+    );
   }
 
   void zoomOut() {
-    timeIntervalHeight.value =
-        (timeIntervalHeight.value - 15.0).clamp(30.0, 140.0);
+    timeIntervalHeight.value = (timeIntervalHeight.value - 15.0).clamp(
+      30.0,
+      140.0,
+    );
   }
 
   void setZoomHeight(double height) {
@@ -361,90 +473,86 @@ class ScheduleController extends GetxController {
 
   int get zoomPercentage => ((timeIntervalHeight.value / 60.0) * 100).round();
 
-  // PENYIMPANAN & PEMUATAN DATA (SHARED PREFERENCES)
+  // KONVERSI MODEL <-> APPOINTMENT & SINKRONISASI BACKEND
+  Appointment _modelToAppointment(ScheduleModel model) {
+    final endTime = model.endTime.isAfter(model.startTime)
+        ? model.endTime
+        : model.startTime.add(const Duration(hours: 1));
+
+    return Appointment(
+      id: model.id,
+      startTime: model.startTime,
+      endTime: endTime,
+      subject: model.subject,
+      location: model.location,
+      notes: model.category,
+      color: getCategoryColor(model.category),
+      recurrenceRule: normalizeRecurrenceRule(
+        model.recurrenceRule,
+        model.startTime,
+      ),
+    );
+  }
+
+  ScheduleModel _appointmentToModel(Appointment appt) {
+    return ScheduleModel(
+      id: appt.id?.toString() ?? '',
+      subject: appt.subject,
+      location: appt.location ?? '',
+      category: appt.notes ?? 'Lainnya',
+      startTime: appt.startTime,
+      endTime: appt.endTime,
+      recurrenceRule: normalizeRecurrenceRule(
+        appt.recurrenceRule,
+        appt.startTime,
+      ),
+    );
+  }
+
   Future<void> muatJadwal() async {
     isLoading.value = true;
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final data = prefs.getString('daftar_jadwal');
-
-      if (data != null) {
-        final daftar = jsonDecode(data) as List;
-        bool perluSimpanUlang = false;
-
-        jadwal.value = daftar.asMap().entries.map((entry) {
-          final item = Map<String, dynamic>.from(entry.value);
-          final category = item['kategori'] ?? 'Lainnya';
-          final startTime = DateTime.parse(item['mulai']);
-          var endTime = DateTime.parse(item['selesai']);
-          if (!endTime.isAfter(startTime)) {
-            endTime = startTime.add(const Duration(hours: 1));
-            perluSimpanUlang = true;
-          }
-
-          final rawRule = item['recurrenceRule']?.toString();
-          final cleanRule = normalizeRecurrenceRule(rawRule, startTime);
-          if (cleanRule != rawRule) {
-            perluSimpanUlang = true;
-          }
-
-          return Appointment(
-            id: item['id']?.toString() ?? 'sch_${entry.key}_${item['mulai']}',
-            startTime: startTime,
-            endTime: endTime,
-            subject: item['nama'] ?? '',
-            location: item['lokasi'] ?? '',
-            notes: category,
-            color: getCategoryColor(category),
-            recurrenceRule: cleanRule,
-          );
-        }).toList();
-
-        if (perluSimpanUlang) {
-          await simpanKeLokal();
-        }
-      } else {
-        final hariIni = DateTime.now();
-        final mulai = DateTime(hariIni.year, hariIni.month, hariIni.day, 8, 0);
-        jadwal.value = [
-          Appointment(
-            id: 'default_ppb',
-            startTime: mulai,
-            endTime: mulai.add(const Duration(hours: 2)),
-            subject: 'Pemrograman Perangkat Bergerak',
-            location: 'Gedung TULT 06.01',
-            notes: 'Kuliah',
-            color: getCategoryColor('Kuliah'),
-            recurrenceRule: buildRecurrenceRule('WEEKLY', mulai, 16),
-          ),
-        ];
+      if (await _tokenStorage.hasToken()) {
+        final remoteSchedules = await _repository.getSchedules();
+        jadwal.value = remoteSchedules.map(_modelToAppointment).toList();
+        isOfflineCache.value = false;
         await simpanKeLokal();
+      } else {
+        await _muatDariCacheLokal();
       }
+    } catch (e) {
+      debugPrint('Gagal memuat jadwal dari server, pakai cache lokal: $e');
+      isOfflineCache.value = true;
+      await _muatDariCacheLokal();
+    } finally {
       _perbaruiCacheBentrok();
       _perbaruiDataSource();
-    } catch (e) {
-      debugPrint('Gagal memuat jadwal: $e');
-    } finally {
       isLoading.value = false;
     }
   }
 
+  Future<void> _muatDariCacheLokal() async {
+    final prefs = await SharedPreferences.getInstance();
+    final data = prefs.getString(_cacheSchedulesKey);
+    if (data == null) {
+      jadwal.clear();
+      return;
+    }
+
+    final daftar = jsonDecode(data) as List;
+    jadwal.value = daftar
+        .map(
+          (item) => _modelToAppointment(
+            ScheduleModel.fromMap(Map<String, dynamic>.from(item)),
+          ),
+        )
+        .toList();
+  }
+
   Future<void> simpanKeLokal() async {
     final prefs = await SharedPreferences.getInstance();
-    final data = jadwal.map((j) {
-      return {
-        'id': j.id?.toString() ??
-            DateTime.now().millisecondsSinceEpoch.toString(),
-        'nama': j.subject,
-        'lokasi': j.location ?? '',
-        'kategori': j.notes ?? 'Lainnya',
-        'mulai': j.startTime.toIso8601String(),
-        'selesai': j.endTime.toIso8601String(),
-        'recurrenceRule':
-            (j.recurrenceRule?.isEmpty ?? true) ? null : j.recurrenceRule,
-      };
-    }).toList();
-    await prefs.setString('daftar_jadwal', jsonEncode(data));
+    final data = jadwal.map((j) => _appointmentToModel(j).toMap()).toList();
+    await prefs.setString(_cacheSchedulesKey, jsonEncode(data));
   }
 
   Appointment findMasterAppointment(Appointment tapped) {
@@ -530,10 +638,12 @@ class ScheduleController extends GetxController {
   bool isSlotBentrokCepat(Appointment rendered) {
     if (_conflictingSlotKeys.isEmpty) return false;
     final keyId = rendered.recurrenceId ?? rendered.id ?? rendered.subject;
-    return _conflictingSlotKeys
-            .contains(_makeSlotKey(keyId, rendered.startTime)) ||
-        _conflictingSlotKeys
-            .contains(_makeSlotKey(rendered.subject, rendered.startTime));
+    return _conflictingSlotKeys.contains(
+          _makeSlotKey(keyId, rendered.startTime),
+        ) ||
+        _conflictingSlotKeys.contains(
+          _makeSlotKey(rendered.subject, rendered.startTime),
+        );
   }
 
   List<(DateTime, DateTime)> _generateOccurrences(
@@ -608,7 +718,11 @@ class ScheduleController extends GetxController {
     }
 
     final slotDate = DateTime(slotStart.year, slotStart.month, slotStart.day);
-    final jDate = DateTime(j.startTime.year, j.startTime.month, j.startTime.day);
+    final jDate = DateTime(
+      j.startTime.year,
+      j.startTime.month,
+      j.startTime.day,
+    );
     if (slotDate.isBefore(jDate)) return false;
 
     int? occIndex;
@@ -651,8 +765,9 @@ class ScheduleController extends GetxController {
     Appointment? kecuali,
     String? recurrenceRuleBaru,
   }) {
-    final masterKecuali =
-        kecuali != null ? findMasterAppointment(kecuali) : null;
+    final masterKecuali = kecuali != null
+        ? findMasterAppointment(kecuali)
+        : null;
 
     final candidateOccs = _generateOccurrences(
       mulai,
@@ -700,46 +815,75 @@ class ScheduleController extends GetxController {
     }).toList();
   }
 
-  Future<void> tambahAtauEditJadwal(
+  // CRUD JADWAL KE BACKEND NESTJS
+  Future<bool> tambahAtauEditJadwal(
     Appointment baru, {
     Appointment? lama,
   }) async {
-    final safeAppt = Appointment(
-      id: baru.id,
-      startTime: baru.startTime,
-      endTime: baru.endTime,
-      subject: baru.subject,
-      location: baru.location,
-      notes: baru.notes,
-      color: baru.color,
-      recurrenceRule:
-          normalizeRecurrenceRule(baru.recurrenceRule, baru.startTime),
-    );
+    try {
+      final payloadModel = _appointmentToModel(baru);
+      late final Appointment savedAppt;
 
-    if (lama != null) {
-      final master = findMasterAppointment(lama);
-      final index = jadwal.indexOf(master);
-      if (index != -1) {
-        jadwal[index] = safeAppt;
+      if (lama != null) {
+        final master = findMasterAppointment(lama);
+        final id = master.id?.toString() ?? '';
+        final updated = await _repository.updateSchedule(id, payloadModel);
+        savedAppt = _modelToAppointment(updated);
+
+        final index = jadwal.indexWhere((j) => j.id == master.id);
+        if (index != -1) {
+          jadwal[index] = savedAppt;
+        } else {
+          jadwal.add(savedAppt);
+        }
       } else {
-        jadwal.add(safeAppt);
+        final created = await _repository.createSchedule(payloadModel);
+        savedAppt = _modelToAppointment(created);
+        jadwal.add(savedAppt);
       }
-    } else {
-      jadwal.add(safeAppt);
-    }
 
-    _perbaruiCacheBentrok();
-    _perbaruiDataSource();
-    jadwal.refresh();
-    await simpanKeLokal();
+      // Jika filter tag sedang di kategori lain, kembalikan ke 'Semua' agar jadwal baru langsung tampak
+      final savedCategory = savedAppt.notes ?? 'Lainnya';
+      if (selectedCategoryFilter.value != 'Semua' &&
+          selectedCategoryFilter.value != savedCategory) {
+        selectedCategoryFilter.value = 'Semua';
+      }
+
+      isOfflineCache.value = false;
+      _perbaruiCacheBentrok();
+      _perbaruiDataSource();
+      jadwal.refresh();
+      await simpanKeLokal();
+      return true;
+    } catch (e) {
+      Get.snackbar(
+        'Gagal Menyimpan Jadwal',
+        ApiClient.extractErrorMessage(e),
+        snackPosition: SnackPosition.BOTTOM,
+      );
+      return false;
+    }
   }
 
-  Future<void> hapusJadwal(Appointment hapus) async {
-    final master = findMasterAppointment(hapus);
-    jadwal.remove(master);
-    _perbaruiCacheBentrok();
-    _perbaruiDataSource();
-    jadwal.refresh();
-    await simpanKeLokal();
+  Future<bool> hapusJadwal(Appointment hapus) async {
+    try {
+      final master = findMasterAppointment(hapus);
+      final id = master.id?.toString() ?? '';
+      await _repository.deleteSchedule(id);
+
+      jadwal.removeWhere((j) => j.id == master.id);
+      _perbaruiCacheBentrok();
+      _perbaruiDataSource();
+      jadwal.refresh();
+      await simpanKeLokal();
+      return true;
+    } catch (e) {
+      Get.snackbar(
+        'Gagal Menghapus Jadwal',
+        ApiClient.extractErrorMessage(e),
+        snackPosition: SnackPosition.BOTTOM,
+      );
+      return false;
+    }
   }
 }

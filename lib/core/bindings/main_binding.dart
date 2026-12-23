@@ -1,19 +1,28 @@
 import 'package:get/get.dart';
+
+import '../network/api_client.dart';
+import '../../features/auth/data/repositories/auth_repository.dart';
 import '../../features/auth/presentation/controllers/auth_controller.dart';
 import '../../features/home/presentation/controllers/home_controller.dart';
 import '../../features/schedule/presentation/controllers/schedule_controller.dart';
 import '../../features/materials/presentation/controllers/materials_controller.dart';
 import '../../features/wellness/presentation/controllers/wellness_controller.dart';
+import '../../features/schedule/data/repositories/schedule_repository.dart';
 
 class MainBinding extends Bindings {
   @override
   void dependencies() {
-    // 1. Controller yang krusial/selalu dipakai diletakkan dengan Get.put (langsung masuk RAM)
+    Get.put<AuthRepository>(
+      AuthRepository(Get.find<ApiClient>()),
+      permanent: true,
+    );
+    Get.put<ScheduleRepository>(
+      ScheduleRepository(Get.find<ApiClient>()),
+      permanent: true,
+    );
     Get.put<HomeController>(HomeController(), permanent: true);
     Get.put<AuthController>(AuthController(), permanent: true);
 
-    // 2. Controller halaman diletakkan dengan Get.lazyPut (baru masuk RAM saat halaman dipanggil)
-    // fenix: true memastikan controller bisa diciptakan kembali setelah dihapus
     Get.lazyPut<ScheduleController>(() => ScheduleController(), fenix: true);
     Get.lazyPut<MaterialsController>(() => MaterialsController(), fenix: true);
     Get.lazyPut<WellnessController>(() => WellnessController(), fenix: true);
