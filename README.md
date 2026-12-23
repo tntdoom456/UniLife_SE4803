@@ -201,20 +201,6 @@ flutter pub get
 flutter run
 ```
 
----
-
-## 👥 Anggota Kelompok
-
-**Mata Kuliah:** Pemrograman Perangkat Bergerak (PPB) — Kelas **SE-48-03**  
-**Program Studi:** S1 Rekayasa Perangkat Lunak / Informatika, Telkom University
-
-| No | Nama Lengkap | NIM | Peran / Kontribusi | GitHub |
-| :-: | :--- | :--- | :--- | :--- |
-| 1 | Arkananta Odysa | `1302XXXXXX` | Full-Stack / Backend & Mobile | [@ArkanantaOdysa](https://github.com/ArkanantaOdysa) |
-| 2 | *(Nama Anggota 2)* | `1302XXXXXX` | *(Peran)* | [@username](https://github.com) |
-
----
-
 ## 📄 Lisensi
 
 Project ini dikembangkan untuk keperluan akademik pada mata kuliah Pemrograman Perangkat Bergerak di Telkom University.

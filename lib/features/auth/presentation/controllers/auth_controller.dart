@@ -1,4 +1,5 @@
 import 'package:get/get.dart';
+
 import '../../../../core/network/api_client.dart';
 import '../../../../core/network/token_storage.dart';
 import '../../../../core/route/app_routes.dart';
@@ -18,25 +19,27 @@ class AuthController extends GetxController {
   void onInit() {
     super.onInit();
     _apiClient.onUnauthorized = _handleUnauthorized;
-    restoreSession();
   }
 
-  Future<void> restoreSession() async {
+  Future<void> checkSessionAndRedirect() async {
     final hasToken = await _tokenStorage.hasToken();
-    if (!hasToken) return;
+    if (!hasToken) {
+      Get.offAllNamed(Routes.LOGIN);
+      return;
+    }
 
     try {
       currentUser.value = await _authRepository.getProfile();
+      Get.offAllNamed(Routes.HOME);
     } catch (_) {
-      // Jika gagal karena 401, interceptor sudah memicu _handleUnauthorized.
-      // Jika offline, biarkan user tetap masuk dan coba lagi nanti.
+      final stillHasToken = await _tokenStorage.hasToken();
+      if (Get.currentRoute == Routes.SPLASH) {
+        Get.offAllNamed(stillHasToken ? Routes.HOME : Routes.LOGIN);
+      }
     }
   }
 
-  Future<void> login({
-    required String email,
-    required String password,
-  }) async {
+  Future<void> login({required String email, required String password}) async {
     isLoading.value = true;
     try {
       final result = await _authRepository.login(
