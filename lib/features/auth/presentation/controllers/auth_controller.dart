@@ -4,9 +4,10 @@ import '../../../../core/network/api_client.dart';
 import '../../../../core/network/token_storage.dart';
 import '../../../../core/route/app_routes.dart';
 import '../../../home/presentation/controllers/home_controller.dart';
+import '../../../schedule/presentation/controllers/schedule_controller.dart';
+import '../../../wellness/presentation/controllers/wellness_controller.dart';
 import '../../data/models/user_model.dart';
 import '../../data/repositories/auth_repository.dart';
-import '../../../schedule/presentation/controllers/schedule_controller.dart';
 
 class AuthController extends GetxController {
   final AuthRepository _authRepository = Get.find<AuthRepository>();
@@ -20,6 +21,15 @@ class AuthController extends GetxController {
   void onInit() {
     super.onInit();
     _apiClient.onUnauthorized = _handleUnauthorized;
+  }
+
+  Future<void> _clearFeatureControllers() async {
+    if (Get.isRegistered<ScheduleController>()) {
+      await Get.find<ScheduleController>().clearLocalState();
+    }
+    if (Get.isRegistered<WellnessController>()) {
+      await Get.find<WellnessController>().clearLocalState();
+    }
   }
 
   Future<void> checkSessionAndRedirect() async {
@@ -53,9 +63,7 @@ class AuthController extends GetxController {
       if (Get.isRegistered<HomeController>()) {
         Get.find<HomeController>().changePage(0);
       }
-      if (Get.isRegistered<ScheduleController>()) {
-        Get.find<ScheduleController>().reloadAll();
-      }
+      // HomeBinding akan otomatis membuat & memuat ulang Schedule, Materials, dan Wellness
       Get.offAllNamed(Routes.HOME);
     } catch (e) {
       Get.snackbar(
@@ -111,14 +119,13 @@ class AuthController extends GetxController {
     if (Get.isRegistered<HomeController>()) {
       Get.find<HomeController>().changePage(0);
     }
-    if (Get.isRegistered<ScheduleController>()) {
-      await Get.find<ScheduleController>().clearLocalState();
-    }
+    await _clearFeatureControllers();
     Get.offAllNamed(Routes.LOGIN);
   }
 
   void _handleUnauthorized() {
     currentUser.value = null;
+    _clearFeatureControllers();
     if (Get.currentRoute != Routes.LOGIN) {
       Get.offAllNamed(Routes.LOGIN);
       Get.snackbar(

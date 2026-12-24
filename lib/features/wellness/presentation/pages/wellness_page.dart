@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
-import 'package:unilife/features/wellness/presentation/controllers/wellness_controller.dart';
 import 'package:unilife/features/schedule/presentation/controllers/schedule_controller.dart';
+import 'package:unilife/features/wellness/data/models/quote_model.dart';
+import 'package:unilife/features/wellness/presentation/controllers/wellness_controller.dart';
 
 class WellnessPage extends GetView<WellnessController> {
   const WellnessPage({super.key});
@@ -16,6 +17,21 @@ class WellnessPage extends GetView<WellnessController> {
       appBar: AppBar(
         title: const Text('Kesehatan & Kesejahteraan'),
         actions: [
+          Obx(
+            () => IconButton(
+              icon: controller.isLoadingLogs.value
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.refresh_rounded),
+              tooltip: 'Sinkronkan Data Kesehatan',
+              onPressed: controller.isLoadingLogs.value
+                  ? null
+                  : controller.reloadAll,
+            ),
+          ),
           IconButton(
             icon: const Icon(Icons.history_rounded),
             tooltip: 'Riwayat Kesehatan',
@@ -46,7 +62,7 @@ class WellnessPage extends GetView<WellnessController> {
                   color: const Color(0xFF222222),
                   borderRadius: BorderRadius.circular(18),
                   border: Border.all(
-                    color: statusColor.withOpacity(0.5),
+                    color: statusColor.withValues(alpha: 0.5),
                     width: 1.5,
                   ),
                 ),
@@ -234,7 +250,7 @@ class WellnessPage extends GetView<WellnessController> {
 
             const SizedBox(height: 26),
 
-            // 3. MOOD TRACKER (PEMANTAUAN MENTAL)
+            // 3. MOOD TRACKER
             const Text(
               'Bagaimana Kondisi Mentalmu Hari Ini?',
               style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
@@ -253,7 +269,7 @@ class WellnessPage extends GetView<WellnessController> {
 
             const SizedBox(height: 26),
 
-            // 4. PELACAK KESEHATAN FISIK (AIR, TIDUR, MAKAN)
+            // 4. PELACAK KESEHATAN FISIK
             const Text(
               'Pemantauan Fisik Harian',
               style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
@@ -340,7 +356,7 @@ class WellnessPage extends GetView<WellnessController> {
 
             const SizedBox(height: 12),
 
-            // B. Pola Makan Harian (Sarapan, Siang, Malam)
+            // B. Pola Makan Harian
             Obx(() {
               return Container(
                 padding: const EdgeInsets.all(16),
@@ -402,7 +418,6 @@ class WellnessPage extends GetView<WellnessController> {
 
             const SizedBox(height: 12),
 
-            // C. Durasi Tidur & Pengingat Istirahat
             // C. Durasi Tidur & Pengingat Istirahat
             Obx(() {
               final hours = controller.sleepHours.value;
@@ -469,7 +484,7 @@ class WellnessPage extends GetView<WellnessController> {
                           ),
                         ),
                         value: controller.sleepReminderActive.value,
-                        activeColor: Colors.deepPurpleAccent,
+                        activeThumbColor: Colors.deepPurpleAccent,
                         onChanged: controller.toggleSleepReminder,
                       ),
                     ],
@@ -480,23 +495,38 @@ class WellnessPage extends GetView<WellnessController> {
 
             const SizedBox(height: 24),
 
-            // 5. TOMBOL SIMPAN REKAP HARIAN KE JURNAL RIWAYAT
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.blueAccent,
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
+            // 5. TOMBOL SIMPAN REKAP HARIAN KE SERVER & RIWAYAT
+            Obx(
+              () => SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.blueAccent,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
                   ),
-                ),
-                onPressed: () => _tampilkanDialogCatatJurnal(context),
-                icon: const Icon(Icons.fact_check_outlined),
-                label: const Text(
-                  'Simpan Check-In Kesehatan Hari Ini',
-                  style: TextStyle(fontWeight: FontWeight.bold),
+                  onPressed: controller.isSavingCheckIn.value
+                      ? null
+                      : () => _tampilkanDialogCatatJurnal(context),
+                  icon: controller.isSavingCheckIn.value
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Icon(Icons.fact_check_outlined),
+                  label: Text(
+                    controller.isSavingCheckIn.value
+                        ? 'Menyimpan...'
+                        : 'Simpan Check-In Kesehatan Hari Ini',
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
                 ),
               ),
             ),
@@ -512,13 +542,13 @@ class WellnessPage extends GetView<WellnessController> {
     return Obx(() {
       final isSelected = controller.selectedMood.value == label;
       return GestureDetector(
+        behavior: HitTestBehavior.opaque,
         onTap: () => controller.setMood(label),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
+        child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 10),
           decoration: BoxDecoration(
             color: isSelected
-                ? color.withOpacity(0.2)
+                ? color.withValues(alpha: 0.2)
                 : const Color(0xFF2A2A2A),
             border: Border.all(
               color: isSelected ? color : Colors.transparent,
@@ -557,7 +587,7 @@ class WellnessPage extends GetView<WellnessController> {
         padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
         decoration: BoxDecoration(
           color: checked
-              ? Colors.orangeAccent.withOpacity(0.2)
+              ? Colors.orangeAccent.withValues(alpha: 0.2)
               : Colors.black26,
           borderRadius: BorderRadius.circular(10),
           border: Border.all(
@@ -603,6 +633,39 @@ class WellnessPage extends GetView<WellnessController> {
     }
   }
 
+  Future<void> _konfirmasiHapusLog(
+    BuildContext context,
+    WellnessLogModel log,
+  ) async {
+    final yakin = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF1E1E1E),
+        title: const Text('Hapus Riwayat?'),
+        content: Text('Hapus catatan wellness tanggal ${log.displayDate}?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Batal'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.redAccent,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Hapus'),
+          ),
+        ],
+      ),
+    );
+
+    if (yakin == true) {
+      await Future.delayed(const Duration(milliseconds: 200));
+      await controller.deleteLogByDate(log.logDate);
+    }
+  }
+
   void _tampilkanRiwayatModal(BuildContext context) {
     showModalBottomSheet(
       context: context,
@@ -643,7 +706,9 @@ class WellnessPage extends GetView<WellnessController> {
                       ),
                       child: ListTile(
                         leading: CircleAvatar(
-                          backgroundColor: Colors.blueAccent.withOpacity(0.2),
+                          backgroundColor: Colors.blueAccent.withValues(
+                            alpha: 0.2,
+                          ),
                           child: Text(
                             '${log.score}%',
                             style: const TextStyle(
@@ -654,7 +719,7 @@ class WellnessPage extends GetView<WellnessController> {
                           ),
                         ),
                         title: Text(
-                          '${log.date} • Mood: ${log.mood}',
+                          '${log.displayDate} • Mood: ${log.mood}',
                           style: const TextStyle(
                             fontWeight: FontWeight.bold,
                             fontSize: 14,
@@ -667,6 +732,15 @@ class WellnessPage extends GetView<WellnessController> {
                             fontSize: 12,
                             color: Colors.white70,
                           ),
+                        ),
+                        trailing: IconButton(
+                          icon: const Icon(
+                            Icons.delete_outline,
+                            color: Colors.redAccent,
+                            size: 20,
+                          ),
+                          tooltip: 'Hapus Riwayat',
+                          onPressed: () => _konfirmasiHapusLog(context, log),
                         ),
                       ),
                     );
