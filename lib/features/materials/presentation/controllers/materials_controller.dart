@@ -1,15 +1,36 @@
+import 'dart:convert';
 import 'dart:io';
+
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
-import 'package:path/path.dart' as path;
-import 'package:path_provider/path_provider.dart';
+import 'package:open_filex/open_filex.dart';
+import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../../../core/network/api_client.dart';
+import '../../../../core/network/token_storage.dart';
+import '../../data/models/material_model.dart';
+import '../../data/repositories/materials_repository.dart';
 
 class MaterialsController extends GetxController {
-  var savedFolders = <String>[].obs;
-  var savedPhotos = <File>[].obs;
-  var unorganizedFiles = <File>[].obs;
-  var currentFolderFiles = <File>[].obs;
+  final MaterialsRepository _repository = Get.find<MaterialsRepository>();
+  final TokenStorage _tokenStorage = Get.find<TokenStorage>();
+
+  static const _cacheFoldersKey = 'materials_folders_v2';
+  static const _cacheFilesKey = 'materials_files_v2';
+
+  var savedFolders = <MaterialFolderModel>[].obs;
+  var allMaterials = <MaterialModel>[].obs;
+  var unorganizedFiles = <MaterialModel>[].obs;
+  var currentFolderFiles = <MaterialModel>[].obs;
+
   var isLoading = false.obs;
+  var isUploading = false.obs;
+  var isOfflineCache = false.obs;
+
+  /// Alias agar Dashboard HomePage tetap sinkron menghitung total file
+  RxList<MaterialModel> get savedPhotos => allMaterials;
 
   @override
   void onInit() {
@@ -17,247 +38,360 @@ class MaterialsController extends GetxController {
     loadSavedFoldersAndPhotos();
   }
 
-  Future<Directory> _getBaseMaterialsDirectory() async {
-    final directory = await getApplicationDocumentsDirectory();
-    final baseDir = Directory(path.join(directory.path, 'scanned_materials'));
-    if (!await baseDir.exists()) {
-      await baseDir.create(recursive: true);
+  void _syncDerivedLists({String? activeFolderId}) {
+    unorganizedFiles.value =
+        allMaterials.where((m) => m.folderId == null || m.folderId!.isEmpty).toList();
+
+    // Hitung ulang jumlah file per folder agar selalu akurat
+    savedFolders.value = savedFolders.map((folder) {
+      final count = allMaterials.where((m) => m.folderId == folder.id).length;
+      return folder.copyWith(fileCount: count);
+    }).toList()
+      ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+
+    if (activeFolderId != null) {
+      currentFolderFiles.value =
+          allMaterials.where((m) => m.folderId == activeFolderId).toList();
     }
-    return baseDir;
   }
 
-  Future<List<File>> _sortByLastModifiedDesc(List<File> files) async {
-    final entries = <(File, DateTime)>[];
-    for (final f in files) {
-      try {
-        final modified = await f.lastModified();
-        entries.add((f, modified));
-      } catch (_) {
-        entries.add((f, DateTime.fromMillisecondsSinceEpoch(0)));
+  Future<void> _saveCache() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _cacheFoldersKey,
+        jsonEncode(savedFolders.map((f) => f.toMap()).toList()),
+      );
+      await prefs.setString(
+        _cacheFilesKey,
+        jsonEncode(allMaterials.map((m) => m.toMap()).toList()),
+      );
+    } catch (e) {
+      debugPrint('Gagal menyimpan cache materi: $e');
+    }
+  }
+
+  Future<void> _loadCache() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final foldersRaw = prefs.getString(_cacheFoldersKey);
+      final filesRaw = prefs.getString(_cacheFilesKey);
+
+      if (foldersRaw != null) {
+        final list = jsonDecode(foldersRaw) as List;
+        savedFolders.value = list
+            .map(
+              (e) => MaterialFolderModel.fromMap(Map<String, dynamic>.from(e)),
+            )
+            .toList();
+      } else {
+        savedFolders.clear();
       }
+
+      if (filesRaw != null) {
+        final list = jsonDecode(filesRaw) as List;
+        allMaterials.value = list
+            .map((e) => MaterialModel.fromMap(Map<String, dynamic>.from(e)))
+            .toList();
+      } else {
+        allMaterials.clear();
+      }
+
+      _syncDerivedLists();
+    } catch (e) {
+      debugPrint('Gagal memuat cache materi: $e');
     }
-    entries.sort((a, b) => b.$2.compareTo(a.$2));
-    return entries.map((e) => e.$1).toList();
   }
 
-  Future<void> loadSavedFoldersAndPhotos() async {
+  Future<void> loadSavedFoldersAndPhotos({String? activeFolderId}) async {
     isLoading.value = true;
     try {
-      final baseDir = await _getBaseMaterialsDirectory();
-      var entities = await baseDir.list().toList();
+      if (await _tokenStorage.hasToken()) {
+        final results = await Future.wait([
+          _repository.getFolders(),
+          _repository.getMaterials(),
+        ]);
 
-      if (entities.isEmpty) {
-        for (final defaultFolder in [
-          'Pemrograman Bergerak',
-          'Basis Data',
-          'Jaringan Komputer',
-        ]) {
-          final dir = Directory(path.join(baseDir.path, defaultFolder));
-          if (!await dir.exists()) await dir.create();
-        }
-        entities = await baseDir.list().toList();
+        savedFolders.value = results[0] as List<MaterialFolderModel>;
+        allMaterials.value = results[1] as List<MaterialModel>;
+        isOfflineCache.value = false;
+
+        _syncDerivedLists(activeFolderId: activeFolderId);
+        await _saveCache();
+      } else {
+        await _loadCache();
       }
-
-      // 1. Daftar folder
-      final folders = entities
-          .whereType<Directory>()
-          .map((dir) => path.basename(dir.path))
-          .toList()
-        ..sort();
-      savedFolders.value = folders;
-
-      // 2. File di luar folder (asinkron)
-      final rootFiles = entities.whereType<File>().toList();
-      unorganizedFiles.value = await _sortByLastModifiedDesc(rootFiles);
-
-      // 3. Seluruh file secara rekursif (asinkron) untuk Beranda
-      final allEntities = await baseDir.list(recursive: true).toList();
-      savedPhotos.value = allEntities.whereType<File>().toList();
+    } catch (e) {
+      debugPrint('Gagal memuat materi dari server, pakai cache: $e');
+      isOfflineCache.value = true;
+      await _loadCache();
     } finally {
       isLoading.value = false;
     }
   }
 
-  Future<void> loadFilesInFolder(String folderName) async {
-    final baseDir = await _getBaseMaterialsDirectory();
-    final folderDir = Directory(path.join(baseDir.path, folderName));
-    if (!await folderDir.exists()) {
-      currentFolderFiles.clear();
-      return;
-    }
-
-    final entities = await folderDir.list().toList();
-    final files = entities.whereType<File>().toList();
-    currentFolderFiles.value = await _sortByLastModifiedDesc(files);
+  void loadFilesInFolder(String folderId) {
+    currentFolderFiles.value =
+        allMaterials.where((m) => m.folderId == folderId).toList();
   }
 
-  int getFileCountInFolder(String folderName) {
-    return savedPhotos.where((file) {
-      final parentFolder = path.basename(file.parent.path);
-      return parentFolder == folderName;
-    }).length;
+  int getFileCountInFolder(String folderId) {
+    return allMaterials.where((m) => m.folderId == folderId).length;
   }
 
-  Future<List<File>> pickAndUploadFiles({String? targetFolder}) async {
-    final List<File> uploadedFiles = [];
+  // --- CRUD FOLDER ---
+  Future<bool> createNewFolder(String folderName) async {
+    final cleanName = folderName.trim();
+    if (cleanName.isEmpty) return false;
+
     try {
-      final result = await FilePicker.pickFiles(
-        type: FileType.any,
+      final created = await _repository.createFolder(cleanName);
+      savedFolders.add(created);
+      _syncDerivedLists();
+      await _saveCache();
+      Get.snackbar(
+        'Sukses',
+        'Folder "${created.name}" berhasil dibuat.',
+        snackPosition: SnackPosition.BOTTOM,
       );
+      return true;
+    } catch (e) {
+      Get.snackbar(
+        'Gagal Membuat Folder',
+        ApiClient.extractErrorMessage(e),
+        snackPosition: SnackPosition.BOTTOM,
+      );
+      return false;
+    }
+  }
 
+  Future<bool> deleteFolder(MaterialFolderModel folder) async {
+    try {
+      await _repository.deleteFolder(folder.id);
+      savedFolders.removeWhere((f) => f.id == folder.id);
+      allMaterials.removeWhere((m) => m.folderId == folder.id);
+      currentFolderFiles.clear();
+      _syncDerivedLists();
+      await _saveCache();
+      Get.snackbar(
+        'Terhapus',
+        'Folder "${folder.name}" beserta isinya berhasil dihapus.',
+        snackPosition: SnackPosition.BOTTOM,
+      );
+      return true;
+    } catch (e) {
+      Get.snackbar(
+        'Gagal Menghapus Folder',
+        ApiClient.extractErrorMessage(e),
+        snackPosition: SnackPosition.BOTTOM,
+      );
+      return false;
+    }
+  }
+
+  // --- UPLOAD FILE (FILE PICKER & KAMERA SCAN) ---
+  Future<List<MaterialModel>> pickAndUploadFiles({String? targetFolderId}) async {
+    final uploaded = <MaterialModel>[];
+    try {
+      final result = await FilePicker.pickFiles(type: FileType.any);
       if (result.isEmpty) return [];
 
-      final baseDir = await _getBaseMaterialsDirectory();
-      final destinationDir = targetFolder != null
-          ? Directory(path.join(baseDir.path, targetFolder))
-          : baseDir;
-
-      if (!await destinationDir.exists()) {
-        await destinationDir.create(recursive: true);
-      }
-
+      isUploading.value = true;
       for (final picked in result) {
         if (picked.path == null) continue;
-        final sourceFile = File(picked.path!);
-        String fileName = picked.name;
-        String destPath = path.join(destinationDir.path, fileName);
-
-        if (await File(destPath).exists()) {
-          final ext = path.extension(fileName);
-          final nameWithoutExt = path.basenameWithoutExtension(fileName);
-          fileName =
-              '${nameWithoutExt}_${DateTime.now().millisecondsSinceEpoch}$ext';
-          destPath = path.join(destinationDir.path, fileName);
-        }
-
-        final savedFile = await sourceFile.copy(destPath);
-        uploadedFiles.add(savedFile);
+        final created = await _repository.uploadFile(
+          file: File(picked.path!),
+          fileName: picked.name,
+          folderId: targetFolderId,
+        );
+        allMaterials.insert(0, created);
+        uploaded.add(created);
       }
 
-      await loadSavedFoldersAndPhotos();
-      if (targetFolder != null) {
-        await loadFilesInFolder(targetFolder);
-      }
+      _syncDerivedLists(activeFolderId: targetFolderId);
+      await _saveCache();
     } catch (e) {
-      Get.snackbar('Error', 'Gagal mengunggah file: $e');
+      Get.snackbar(
+        'Gagal Mengunggah File',
+        ApiClient.extractErrorMessage(e),
+        snackPosition: SnackPosition.BOTTOM,
+      );
+    } finally {
+      isUploading.value = false;
     }
-    return uploadedFiles;
+    return uploaded;
   }
 
-  Future<void> renameFile(
-    File file,
+  Future<MaterialModel?> uploadScannedFile(
+    String localImagePath, {
+    String? targetFolderId,
+  }) async {
+    isUploading.value = true;
+    try {
+      final file = File(localImagePath);
+      final created = await _repository.uploadFile(
+        file: file,
+        fileName: p.basename(localImagePath),
+        folderId: targetFolderId,
+      );
+
+      // Bersihkan file sementara lokal setelah berhasil diunggah ke server
+      try {
+        if (await file.exists()) await file.delete();
+      } catch (_) {}
+
+      allMaterials.insert(0, created);
+      _syncDerivedLists(activeFolderId: targetFolderId);
+      await _saveCache();
+      return created;
+    } catch (e) {
+      Get.snackbar(
+        'Gagal Mengunggah Scan',
+        ApiClient.extractErrorMessage(e),
+        snackPosition: SnackPosition.BOTTOM,
+      );
+      return null;
+    } finally {
+      isUploading.value = false;
+    }
+  }
+
+  // --- RENAME, MOVE, DELETE FILE ---
+  Future<bool> renameMaterial(
+    MaterialModel material,
     String newNameInput, {
-    String? currentFolder,
+    String? activeFolderId,
+  }) async {
+    final cleanInput = newNameInput.trim();
+    if (cleanInput.isEmpty) return false;
+
+    final originalExt = p.extension(material.fileName);
+    final finalName =
+        cleanInput.toLowerCase().endsWith(originalExt.toLowerCase())
+            ? cleanInput
+            : '$cleanInput$originalExt';
+
+    if (finalName == material.fileName) return true;
+
+    try {
+      final updated = await _repository.updateMaterial(
+        id: material.id,
+        fileName: finalName,
+      );
+
+      final idx = allMaterials.indexWhere((m) => m.id == material.id);
+      if (idx != -1) {
+        allMaterials[idx] = updated;
+      }
+      _syncDerivedLists(activeFolderId: activeFolderId);
+      await _saveCache();
+
+      Get.snackbar(
+        'Sukses',
+        'Nama file diubah menjadi "${updated.fileName}"',
+        snackPosition: SnackPosition.BOTTOM,
+      );
+      return true;
+    } catch (e) {
+      Get.snackbar(
+        'Gagal Mengubah Nama',
+        ApiClient.extractErrorMessage(e),
+        snackPosition: SnackPosition.BOTTOM,
+      );
+      return false;
+    }
+  }
+
+  Future<bool> moveMaterialToFolder(
+    MaterialModel material,
+    String? targetFolderId, {
+    String? activeFolderId,
   }) async {
     try {
-      final cleanInput = newNameInput.trim();
-      if (cleanInput.isEmpty) return;
+      final updated = await _repository.updateMaterial(
+        id: material.id,
+        updateFolder: true,
+        folderId: targetFolderId,
+      );
 
-      final originalExt = path.extension(file.path);
-      final finalFileName =
-          cleanInput.toLowerCase().endsWith(originalExt.toLowerCase())
-              ? cleanInput
-              : '$cleanInput$originalExt';
+      final idx = allMaterials.indexWhere((m) => m.id == material.id);
+      if (idx != -1) {
+        allMaterials[idx] = updated;
+      }
+      _syncDerivedLists(activeFolderId: activeFolderId);
+      await _saveCache();
+      return true;
+    } catch (e) {
+      Get.snackbar(
+        'Gagal Memindahkan File',
+        ApiClient.extractErrorMessage(e),
+        snackPosition: SnackPosition.BOTTOM,
+      );
+      return false;
+    }
+  }
 
-      final newPath = path.join(file.parent.path, finalFileName);
-      if (newPath == file.path) return;
+  Future<bool> deleteMaterial(
+    MaterialModel material, {
+    String? activeFolderId,
+  }) async {
+    try {
+      await _repository.deleteMaterial(material.id);
+      allMaterials.removeWhere((m) => m.id == material.id);
+      _syncDerivedLists(activeFolderId: activeFolderId);
+      await _saveCache();
+      Get.snackbar(
+        'Terhapus',
+        'File "${material.fileName}" berhasil dihapus.',
+        snackPosition: SnackPosition.BOTTOM,
+      );
+      return true;
+    } catch (e) {
+      Get.snackbar(
+        'Gagal Menghapus File',
+        ApiClient.extractErrorMessage(e),
+        snackPosition: SnackPosition.BOTTOM,
+      );
+      return false;
+    }
+  }
 
-      if (await File(newPath).exists()) {
+  Future<void> openNonImageMaterial(MaterialModel material) async {
+    try {
+      Get.snackbar(
+        'Mengunduh',
+        'Menyiapkan "${material.fileName}"...',
+        snackPosition: SnackPosition.BOTTOM,
+        duration: const Duration(seconds: 2),
+      );
+      final cachedFile = await _repository.downloadToCache(material);
+      final result = await OpenFilex.open(cachedFile.path);
+      if (result.type != ResultType.done) {
         Get.snackbar(
-          'Perhatian',
-          'File dengan nama "$finalFileName" sudah ada.',
+          'Info',
+          'Tidak dapat membuka file: ${result.message}',
+          snackPosition: SnackPosition.BOTTOM,
         );
-        return;
       }
-
-      await file.rename(newPath);
-      await loadSavedFoldersAndPhotos();
-      if (currentFolder != null) {
-        await loadFilesInFolder(currentFolder);
-      }
-      Get.snackbar('Sukses', 'Nama file diubah menjadi "$finalFileName"');
     } catch (e) {
-      Get.snackbar('Error', 'Gagal mengubah nama file: $e');
+      Get.snackbar(
+        'Gagal Membuka File',
+        ApiClient.extractErrorMessage(e),
+        snackPosition: SnackPosition.BOTTOM,
+      );
     }
   }
 
-  Future<void> createNewFolder(String folderName) async {
-    try {
-      final baseDir = await _getBaseMaterialsDirectory();
-      final newDir = Directory(path.join(baseDir.path, folderName));
+  // --- PEMBERSIHAN SAAT LOGOUT ---
+  Future<void> clearLocalState() async {
+    savedFolders.clear();
+    allMaterials.clear();
+    unorganizedFiles.clear();
+    currentFolderFiles.clear();
+    isOfflineCache.value = false;
 
-      if (!await newDir.exists()) {
-        await newDir.create();
-        await loadSavedFoldersAndPhotos();
-        Get.snackbar('Sukses', 'Folder "$folderName" berhasil dibuat.');
-      } else {
-        Get.snackbar('Perhatian', 'Folder "$folderName" sudah ada.');
-      }
-    } catch (e) {
-      Get.snackbar('Error', 'Gagal membuat folder: $e');
-    }
-  }
-
-  Future<void> deleteFolder(String folderName) async {
-    try {
-      final baseDir = await _getBaseMaterialsDirectory();
-      final dir = Directory(path.join(baseDir.path, folderName));
-      if (await dir.exists()) {
-        await dir.delete(recursive: true);
-        await loadSavedFoldersAndPhotos();
-        Get.snackbar('Terhapus', 'Folder "$folderName" berhasil dihapus.');
-      }
-    } catch (e) {
-      Get.snackbar('Error', 'Gagal menghapus folder: $e');
-    }
-  }
-
-  Future<void> moveFileToFolder(File file, String targetFolder) async {
-    try {
-      final baseDir = await _getBaseMaterialsDirectory();
-      final folderDir = Directory(path.join(baseDir.path, targetFolder));
-      if (!await folderDir.exists()) {
-        await folderDir.create(recursive: true);
-      }
-
-      String fileName = path.basename(file.path);
-      String newPath = path.join(folderDir.path, fileName);
-
-      if (await File(newPath).exists()) {
-        final ext = path.extension(fileName);
-        final nameWithoutExt = path.basenameWithoutExtension(fileName);
-        fileName =
-            '${nameWithoutExt}_${DateTime.now().millisecondsSinceEpoch}$ext';
-        newPath = path.join(folderDir.path, fileName);
-      }
-
-      await file.copy(newPath);
-      await file.delete();
-
-      await loadSavedFoldersAndPhotos();
-      await loadFilesInFolder(targetFolder);
-    } catch (e) {
-      Get.snackbar('Error', 'Gagal memindahkan file: $e');
-    }
-  }
-
-  Future<void> deleteFile(File file, {String? currentFolder}) async {
-    try {
-      if (await file.exists()) {
-        await file.delete();
-      }
-      await loadSavedFoldersAndPhotos();
-      if (currentFolder != null) {
-        await loadFilesInFolder(currentFolder);
-      }
-      Get.snackbar('Terhapus', 'File materi berhasil dihapus.');
-    } catch (e) {
-      Get.snackbar('Error', 'Gagal menghapus file: $e');
-    }
-  }
-
-  bool isImageFile(String filePath) {
-    final ext = path.extension(filePath).toLowerCase();
-    return ['.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp'].contains(ext);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_cacheFoldersKey);
+    await prefs.remove(_cacheFilesKey);
   }
 }

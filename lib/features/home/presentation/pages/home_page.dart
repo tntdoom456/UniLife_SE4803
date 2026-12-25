@@ -321,12 +321,14 @@ class DashboardContent extends StatelessWidget {
   Future<void> _quickScanMateri(MaterialsController materialsController) async {
     final savedPath = await Get.to<String>(() => const CameraPage());
     if (savedPath != null) {
-      await materialsController.loadSavedFoldersAndPhotos();
-      Get.snackbar(
-        'Scan Berhasil',
-        'Foto materi tersimpan. Atur foldernya di tab Materi.',
-        snackPosition: SnackPosition.BOTTOM,
-      );
+      final uploaded = await materialsController.uploadScannedFile(savedPath);
+      if (uploaded != null) {
+        Get.snackbar(
+          'Scan Berhasil',
+          'Foto materi diunggah ke server. Atur foldernya di tab Materi.',
+          snackPosition: SnackPosition.BOTTOM,
+        );
+      }
     }
   }
 
@@ -577,7 +579,10 @@ class DashboardContent extends StatelessWidget {
                     hasFinishedToday
                         ? '${todaySchedules.length} kegiatan telah tuntas. Jangan lupa istirahat & check-in wellness.'
                         : 'Gunakan waktu luangmu untuk merapikan materi atau istirahat cukup.',
-                    style: const TextStyle(fontSize: 12.5, color: Colors.white70),
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      color: Colors.white70,
+                    ),
                   ),
                 ],
               ),
@@ -595,10 +600,7 @@ class DashboardContent extends StatelessWidget {
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
         gradient: LinearGradient(
-          colors: [
-            catColor.withValues(alpha: 0.38),
-            const Color(0xFF1E2230),
-          ],
+          colors: [catColor.withValues(alpha: 0.38), const Color(0xFF1E2230)],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
@@ -611,7 +613,10 @@ class DashboardContent extends StatelessWidget {
           Row(
             children: [
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
                 decoration: BoxDecoration(
                   color: isOngoing
                       ? Colors.greenAccent.withValues(alpha: 0.2)
@@ -650,14 +655,22 @@ class DashboardContent extends StatelessWidget {
           const SizedBox(height: 8),
           Row(
             children: [
-              const Icon(Icons.access_time_rounded, size: 16, color: Colors.white70),
+              const Icon(
+                Icons.access_time_rounded,
+                size: 16,
+                color: Colors.white70,
+              ),
               const SizedBox(width: 6),
               Text(
                 '${_formatTime(focusItem.startTime)} - ${_formatTime(focusItem.endTime)}',
                 style: const TextStyle(fontSize: 13, color: Colors.white),
               ),
               const SizedBox(width: 14),
-              const Icon(Icons.location_on_outlined, size: 16, color: Colors.white70),
+              const Icon(
+                Icons.location_on_outlined,
+                size: 16,
+                color: Colors.white70,
+              ),
               const SizedBox(width: 4),
               Expanded(
                 child: Text(
@@ -686,7 +699,10 @@ class DashboardContent extends StatelessWidget {
                   ),
                   onPressed: () => onNavigate(1),
                   icon: const Icon(Icons.calendar_month_outlined, size: 16),
-                  label: const Text('Lihat Jadwal', style: TextStyle(fontSize: 12.5)),
+                  label: const Text(
+                    'Lihat Jadwal',
+                    style: TextStyle(fontSize: 12.5),
+                  ),
                 ),
               ),
               const SizedBox(width: 10),
@@ -702,7 +718,10 @@ class DashboardContent extends StatelessWidget {
                   ),
                   onPressed: () => Get.toNamed(Routes.MAP),
                   icon: const Icon(Icons.map_outlined, size: 16),
-                  label: const Text('Peta Lokasi', style: TextStyle(fontSize: 12.5)),
+                  label: const Text(
+                    'Peta Lokasi',
+                    style: TextStyle(fontSize: 12.5),
+                  ),
                 ),
               ),
             ],
@@ -753,7 +772,10 @@ class DashboardContent extends StatelessWidget {
                   ),
                   Text(
                     _formatTime(item.endTime),
-                    style: const TextStyle(fontSize: 11.5, color: Colors.white54),
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      color: Colors.white54,
+                    ),
                   ),
                 ],
               ),
@@ -827,7 +849,11 @@ class DashboardContent extends StatelessWidget {
       ),
       child: Row(
         children: [
-          const Icon(Icons.event_available_rounded, color: Colors.white54, size: 28),
+          const Icon(
+            Icons.event_available_rounded,
+            color: Colors.white54,
+            size: 28,
+          ),
           const SizedBox(width: 12),
           const Expanded(
             child: Text(
@@ -904,7 +930,10 @@ class DashboardContent extends StatelessWidget {
                       const SizedBox(height: 4),
                       Text(
                         'Mood: ${mood.isEmpty ? "Belum diisi" : mood} • Tidur: ${sleep.toStringAsFixed(1)} jam',
-                        style: const TextStyle(fontSize: 12.5, color: Colors.white70),
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          color: Colors.white70,
+                        ),
                       ),
                     ],
                   ),
@@ -930,10 +959,15 @@ class DashboardContent extends StatelessWidget {
                 ),
                 TextButton.icon(
                   style: TextButton.styleFrom(
-                    backgroundColor: Colors.lightBlueAccent.withValues(alpha: 0.14),
+                    backgroundColor: Colors.lightBlueAccent.withValues(
+                      alpha: 0.14,
+                    ),
                     foregroundColor: Colors.lightBlueAccent,
                     visualDensity: VisualDensity.compact,
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(10),
                     ),
@@ -973,7 +1007,11 @@ class DashboardContent extends StatelessWidget {
                 color: Colors.amber.withValues(alpha: 0.15),
                 borderRadius: BorderRadius.circular(12),
               ),
-              child: const Icon(Icons.folder_rounded, color: Colors.amber, size: 26),
+              child: const Icon(
+                Icons.folder_rounded,
+                color: Colors.amber,
+                size: 26,
+              ),
             ),
             const SizedBox(width: 14),
             Expanded(
@@ -994,7 +1032,9 @@ class DashboardContent extends StatelessWidget {
                         : 'Semua materi tersimpan rapi di folder',
                     style: TextStyle(
                       fontSize: 12,
-                      color: unorganized > 0 ? Colors.amberAccent : Colors.white60,
+                      color: unorganized > 0
+                          ? Colors.amberAccent
+                          : Colors.white60,
                     ),
                   ),
                 ],
