@@ -1,9 +1,9 @@
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
-import 'package:open_filex/open_filex.dart';
-import 'package:path/path.dart' as path;
+import 'package:path/path.dart' as p;
 
+import '../../../../core/network/api_config.dart';
+import '../../data/models/material_model.dart';
 import '../controllers/materials_controller.dart';
 import 'camera_page.dart';
 
@@ -13,9 +13,15 @@ class MaterialsPage extends GetView<MaterialsController> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      resizeToAvoidBottomInset: false,
       appBar: AppBar(
         title: const Text('Materi & Tugas'),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.refresh_rounded),
+            tooltip: 'Sinkronkan Materi',
+            onPressed: () => controller.loadSavedFoldersAndPhotos(),
+          ),
           IconButton(
             icon: const Icon(Icons.create_new_folder_outlined),
             tooltip: 'Buat Folder Baru',
@@ -30,103 +36,127 @@ class MaterialsPage extends GetView<MaterialsController> {
         label: const Text('Scan Materi', style: TextStyle(color: Colors.white)),
       ),
       body: Obx(() {
-        if (controller.isLoading.value) {
+        if (controller.isLoading.value &&
+            controller.savedFolders.isEmpty &&
+            controller.allMaterials.isEmpty) {
           return const Center(child: CircularProgressIndicator());
         }
 
-        return SingleChildScrollView(
-          padding: const EdgeInsets.all(16.0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // HEADER FOLDER & TOMBOL + UPLOAD MATERI
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const Text(
-                    'Folder Mata Kuliah',
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                  ),
-                  TextButton.icon(
-                    onPressed: () async {
-                      final files = await controller.pickAndUploadFiles();
-                      if (files.isNotEmpty) {
-                        Get.snackbar(
-                          'Sukses',
-                          '${files.length} file materi berhasil diunggah.',
-                        );
-                      }
-                    },
-                    icon: const Icon(Icons.add, size: 18),
-                    label: const Text('Upload Materi'),
-                  ),
-                ],
+        return Column(
+          children: [
+            if (controller.isUploading.value)
+              const LinearProgressIndicator(minHeight: 3),
+            Expanded(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(16.0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text(
+                          'Folder Mata Kuliah',
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        TextButton.icon(
+                          onPressed: controller.isUploading.value
+                              ? null
+                              : () async {
+                                  final files =
+                                      await controller.pickAndUploadFiles();
+                                  if (files.isNotEmpty) {
+                                    Get.snackbar(
+                                      'Sukses',
+                                      '${files.length} file materi berhasil diunggah.',
+                                      snackPosition: SnackPosition.BOTTOM,
+                                    );
+                                  }
+                                },
+                          icon: const Icon(Icons.add, size: 18),
+                          label: const Text('Upload Materi'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+
+                    // GRID FOLDER MATA KULIAH
+                    if (controller.savedFolders.isEmpty)
+                      const Center(
+                        child: Padding(
+                          padding: EdgeInsets.symmetric(vertical: 24),
+                          child: Text(
+                            'Belum ada folder. Ketuk ikon folder di atas untuk membuat.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(color: Colors.white60),
+                          ),
+                        ),
+                      )
+                    else
+                      GridView.builder(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        gridDelegate:
+                            const SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: 2,
+                          crossAxisSpacing: 14,
+                          mainAxisSpacing: 14,
+                          childAspectRatio: 1.15,
+                        ),
+                        itemCount: controller.savedFolders.length,
+                        itemBuilder: (context, index) {
+                          final folder = controller.savedFolders[index];
+                          return _buildFolderCard(context, folder);
+                        },
+                      ),
+
+                    // FILE DI LUAR FOLDER (UNORGANIZED)
+                    if (controller.unorganizedFiles.isNotEmpty) ...[
+                      const SizedBox(height: 20),
+                      const Divider(color: Colors.white24, thickness: 1),
+                      const SizedBox(height: 12),
+                      GridView.builder(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        gridDelegate:
+                            const SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: 2,
+                          crossAxisSpacing: 14,
+                          mainAxisSpacing: 14,
+                          childAspectRatio: 0.78,
+                        ),
+                        itemCount: controller.unorganizedFiles.length,
+                        itemBuilder: (context, index) {
+                          final item = controller.unorganizedFiles[index];
+                          return _buildFileCard(
+                            context,
+                            item,
+                            onMove: () =>
+                                _tampilkanDialogPindahFolder(context, item),
+                            onRename: () =>
+                                _tampilkanDialogRenameFile(context, item),
+                            onDelete: () =>
+                                _konfirmasiHapusFile(context, item),
+                          );
+                        },
+                      ),
+                    ],
+
+                    const SizedBox(height: 80),
+                  ],
+                ),
               ),
-              const SizedBox(height: 8),
-
-              // GRID FOLDER MATA KULIAH
-              if (controller.savedFolders.isEmpty)
-                const Center(
-                  child: Padding(
-                    padding: EdgeInsets.symmetric(vertical: 24),
-                    child: Text('Belum ada folder. Ketuk ikon folder di atas untuk membuat.'),
-                  ),
-                )
-              else
-                GridView.builder(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: 2,
-                    crossAxisSpacing: 14,
-                    mainAxisSpacing: 14,
-                    childAspectRatio: 1.15,
-                  ),
-                  itemCount: controller.savedFolders.length,
-                  itemBuilder: (context, index) {
-                    final folderName = controller.savedFolders[index];
-                    final count = controller.getFileCountInFolder(folderName);
-                    return _buildFolderCard(context, folderName, count);
-                  },
-                ),
-
-              // PEMISAH TANPA TEKS JUDUL UNTUK FILE YANG BELUM MASUK FOLDER
-              if (controller.unorganizedFiles.isNotEmpty) ...[
-                const SizedBox(height: 20),
-                const Divider(color: Colors.white24, thickness: 1),
-                const SizedBox(height: 12),
-                GridView.builder(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: 2,
-                    crossAxisSpacing: 14,
-                    mainAxisSpacing: 14,
-                    childAspectRatio: 0.78,
-                  ),
-                  itemCount: controller.unorganizedFiles.length,
-                  itemBuilder: (context, index) {
-                    final file = controller.unorganizedFiles[index];
-                    return _buildFileCard(
-                      context,
-                      file,
-                      onMove: () => _tampilkanDialogPindahFolder(context, file),
-                      onRename: () => _tampilkanDialogRenameFile(context, file),
-                      onDelete: () => controller.deleteFile(file),
-                    );
-                  },
-                ),
-              ],
-
-              const SizedBox(height: 80), // Ruang untuk FAB
-            ],
-          ),
+            ),
+          ],
         );
       }),
     );
   }
 
-  Widget _buildFolderCard(BuildContext context, String folderName, int count) {
+  Widget _buildFolderCard(BuildContext context, MaterialFolderModel folder) {
     return Card(
       color: const Color(0xFF2A2A2A),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
@@ -134,10 +164,10 @@ class MaterialsPage extends GetView<MaterialsController> {
       child: InkWell(
         borderRadius: BorderRadius.circular(16),
         onTap: () {
-          controller.loadFilesInFolder(folderName);
-          Get.to(() => FolderDetailPage(folderName: folderName));
+          controller.loadFilesInFolder(folder.id);
+          Get.to(() => FolderDetailPage(folder: folder));
         },
-        onLongPress: () => _konfirmasiHapusFolder(context, folderName),
+        onLongPress: () => _konfirmasiHapusFolder(context, folder),
         child: Padding(
           padding: const EdgeInsets.all(12.0),
           child: Column(
@@ -146,7 +176,7 @@ class MaterialsPage extends GetView<MaterialsController> {
               const Icon(Icons.folder_rounded, size: 52, color: Colors.amber),
               const SizedBox(height: 8),
               Text(
-                folderName,
+                folder.name,
                 textAlign: TextAlign.center,
                 style: const TextStyle(
                   fontSize: 15,
@@ -158,7 +188,7 @@ class MaterialsPage extends GetView<MaterialsController> {
               ),
               const SizedBox(height: 4),
               Text(
-                '$count File',
+                '${folder.fileCount} File',
                 style: const TextStyle(fontSize: 12, color: Colors.white54),
               ),
             ],
@@ -168,17 +198,14 @@ class MaterialsPage extends GetView<MaterialsController> {
     );
   }
 
-  // Kartu untuk merender semua jenis file (Foto, PDF, Word, Excel, Video, Audio, dll.)
   static Widget _buildFileCard(
     BuildContext context,
-    File file, {
+    MaterialModel item, {
     VoidCallback? onMove,
     required VoidCallback onRename,
     required VoidCallback onDelete,
   }) {
-    final controller = Get.find<MaterialsController>();
-    final fileName = path.basename(file.path);
-    final isImage = controller.isImageFile(file.path);
+    final fullUrl = ApiConfig.resolveFileUrl(item.fileUrl);
 
     return Card(
       color: const Color(0xFF2A2A2A),
@@ -189,10 +216,25 @@ class MaterialsPage extends GetView<MaterialsController> {
         children: [
           Expanded(
             child: InkWell(
-              onTap: () => _bukaFile(file, isImage),
-              child: isImage
-                  ? Image.file(file, fit: BoxFit.cover)
-                  : _buildNonImagePreview(file.path),
+              onTap: () => _bukaFile(item),
+              child: item.isImage
+                  ? Image.network(
+                      fullUrl,
+                      fit: BoxFit.cover,
+                      loadingBuilder: (context, child, progress) {
+                        if (progress == null) return child;
+                        return const Center(
+                          child: SizedBox(
+                            width: 24,
+                            height: 24,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                        );
+                      },
+                      errorBuilder: (_, __, ___) =>
+                          _buildNonImagePreview(item.fileName),
+                    )
+                  : _buildNonImagePreview(item.fileName),
             ),
           ),
           Padding(
@@ -201,7 +243,7 @@ class MaterialsPage extends GetView<MaterialsController> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  fileName,
+                  item.fileName,
                   style: const TextStyle(
                     fontSize: 12,
                     color: Colors.white,
@@ -210,15 +252,24 @@ class MaterialsPage extends GetView<MaterialsController> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
+                Text(
+                  item.readableSize,
+                  style: const TextStyle(fontSize: 10, color: Colors.white54),
+                ),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.end,
                   children: [
                     IconButton(
-                      icon: const Icon(Icons.edit_outlined, size: 18, color: Colors.amber),
+                      icon: const Icon(
+                        Icons.edit_outlined,
+                        size: 18,
+                        color: Colors.amber,
+                      ),
                       tooltip: 'Ubah Nama',
                       visualDensity: VisualDensity.compact,
                       padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                      constraints:
+                          const BoxConstraints(minWidth: 30, minHeight: 30),
                       onPressed: onRename,
                     ),
                     if (onMove != null)
@@ -231,15 +282,21 @@ class MaterialsPage extends GetView<MaterialsController> {
                         tooltip: 'Pindahkan ke Folder',
                         visualDensity: VisualDensity.compact,
                         padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                        constraints:
+                            const BoxConstraints(minWidth: 30, minHeight: 30),
                         onPressed: onMove,
                       ),
                     IconButton(
-                      icon: const Icon(Icons.delete_outline, size: 18, color: Colors.redAccent),
+                      icon: const Icon(
+                        Icons.delete_outline,
+                        size: 18,
+                        color: Colors.redAccent,
+                      ),
                       tooltip: 'Hapus',
                       visualDensity: VisualDensity.compact,
                       padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                      constraints:
+                          const BoxConstraints(minWidth: 30, minHeight: 30),
                       onPressed: onDelete,
                     ),
                   ],
@@ -252,8 +309,8 @@ class MaterialsPage extends GetView<MaterialsController> {
     );
   }
 
-  static Widget _buildNonImagePreview(String filePath) {
-    final ext = path.extension(filePath).toLowerCase();
+  static Widget _buildNonImagePreview(String fileName) {
+    final ext = p.extension(fileName).toLowerCase();
     IconData icon;
     Color color;
     String label = ext.replaceFirst('.', '').toUpperCase();
@@ -292,7 +349,7 @@ class MaterialsPage extends GetView<MaterialsController> {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
             decoration: BoxDecoration(
-              color: color.withOpacity(0.15),
+              color: color.withValues(alpha: 0.15),
               borderRadius: BorderRadius.circular(6),
             ),
             child: Text(
@@ -309,149 +366,31 @@ class MaterialsPage extends GetView<MaterialsController> {
     );
   }
 
-  static Future<void> _bukaFile(File file, bool isImage) async {
-    if (isImage) {
-      Get.to(() => PhotoPreviewPage(photoFile: file));
+  static Future<void> _bukaFile(MaterialModel item) async {
+    if (item.isImage) {
+      Get.to(() => PhotoPreviewPage(material: item));
     } else {
-      final result = await OpenFilex.open(file.path);
-      if (result.type != ResultType.done) {
-        Get.snackbar('Info', 'Tidak dapat membuka file: ${result.message}');
-      }
+      await Get.find<MaterialsController>().openNonImageMaterial(item);
     }
   }
 
   Future<void> _ambilFotoMateri(BuildContext context) async {
     final savedPath = await Get.to<String>(() => const CameraPage());
-    if (savedPath != null) {
-      await controller.loadSavedFoldersAndPhotos();
-      if (controller.savedFolders.isNotEmpty && context.mounted) {
-        _tampilkanDialogPindahFolder(context, File(savedPath));
-      } else {
-        Get.snackbar('Sukses', 'Foto materi berhasil disimpan.');
-      }
+    if (savedPath == null) return;
+
+    final uploaded = await controller.uploadScannedFile(savedPath);
+    if (uploaded == null) return;
+
+    if (controller.savedFolders.isNotEmpty && context.mounted) {
+      await _tampilkanDialogPindahFolder(context, uploaded);
+    } else {
+      Get.snackbar(
+        'Sukses',
+        'Foto materi berhasil diunggah ke server.',
+        snackPosition: SnackPosition.BOTTOM,
+      );
     }
   }
-
-  void _tampilkanDialogBuatFolder(BuildContext context) {
-    final folderController = TextEditingController();
-    Get.defaultDialog(
-      title: 'Buat Folder Mata Kuliah',
-      content: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8.0),
-        child: TextField(
-          controller: folderController,
-          autofocus: true,
-          decoration: const InputDecoration(
-            hintText: 'Contoh: Struktur Data',
-            border: OutlineInputBorder(),
-          ),
-        ),
-      ),
-      textConfirm: 'Buat',
-      textCancel: 'Batal',
-      confirmTextColor: Colors.white,
-      onConfirm: () {
-        final name = folderController.text.trim();
-        if (name.isNotEmpty) {
-          controller.createNewFolder(name);
-          Get.back();
-        } else {
-          Get.snackbar('Error', 'Nama folder tidak boleh kosong');
-        }
-      },
-    );
-  }
-
-  static void _tampilkanDialogRenameFile(
-    BuildContext context,
-    File file, {
-    String? currentFolder,
-  }) {
-    final controller = Get.find<MaterialsController>();
-    final currentBaseName = path.basenameWithoutExtension(file.path);
-    final ext = path.extension(file.path);
-    final nameController = TextEditingController(text: currentBaseName);
-
-    Get.defaultDialog(
-      title: 'Ubah Nama File',
-      content: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8.0),
-        child: TextField(
-          controller: nameController,
-          autofocus: true,
-          decoration: InputDecoration(
-            labelText: 'Nama File',
-            suffixText: ext,
-            border: const OutlineInputBorder(),
-          ),
-        ),
-      ),
-      textConfirm: 'Simpan',
-      textCancel: 'Batal',
-      confirmTextColor: Colors.white,
-      onConfirm: () {
-        final newName = nameController.text.trim();
-        if (newName.isNotEmpty) {
-          controller.renameFile(file, newName, currentFolder: currentFolder);
-          Get.back();
-        } else {
-          Get.snackbar('Error', 'Nama file tidak boleh kosong');
-        }
-      },
-    );
-  }
-
-  void _tampilkanDialogPindahFolder(BuildContext context, File file) {
-    showModalBottomSheet(
-      context: context,
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.all(16.0),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Simpan ke Folder Mata Kuliah',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 12),
-            ...controller.savedFolders.map((folder) {
-              return ListTile(
-                leading: const Icon(Icons.folder, color: Colors.amber),
-                title: Text(folder),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  controller.moveFileToFolder(file, folder);
-                  Get.snackbar('Berhasil', 'File dipindahkan ke folder $folder');
-                },
-              );
-            }),
-          ],
-        ),
-      ),
-    );
-  }
-
-  void _konfirmasiHapusFolder(BuildContext context, String folderName) {
-    Get.defaultDialog(
-      title: 'Hapus Folder?',
-      middleText: 'Seluruh file di dalam folder "$folderName" juga akan terhapus.',
-      textConfirm: 'Hapus',
-      textCancel: 'Batal',
-      confirmTextColor: Colors.white,
-      buttonColor: Colors.redAccent,
-      onConfirm: () {
-        controller.deleteFolder(folderName);
-        Get.back();
-      },
-    );
-  }
-}
-
-class FolderDetailPage extends GetView<MaterialsController> {
-  final String folderName;
-
-  const FolderDetailPage({super.key, required this.folderName});
 
   Future<void> _tampilkanDialogBuatFolder(BuildContext context) async {
     final name = await showDialog<String>(
@@ -471,12 +410,12 @@ class FolderDetailPage extends GetView<MaterialsController> {
 
   static Future<void> _tampilkanDialogRenameFile(
     BuildContext context,
-    File file, {
-    String? currentFolder,
+    MaterialModel item, {
+    String? activeFolderId,
   }) async {
     final controller = Get.find<MaterialsController>();
-    final currentBaseName = path.basenameWithoutExtension(file.path);
-    final ext = path.extension(file.path);
+    final currentBaseName = p.basenameWithoutExtension(item.fileName);
+    final ext = p.extension(item.fileName);
 
     final newName = await showDialog<String>(
       context: context,
@@ -491,15 +430,23 @@ class FolderDetailPage extends GetView<MaterialsController> {
 
     if (newName != null && newName.isNotEmpty) {
       await Future.delayed(const Duration(milliseconds: 220));
-      await controller.renameFile(file, newName, currentFolder: currentFolder);
+      await controller.renameMaterial(
+        item,
+        newName,
+        activeFolderId: activeFolderId,
+      );
     }
   }
 
-  Future<void> _tampilkanDialogPindahFolder(
+  static Future<void> _tampilkanDialogPindahFolder(
     BuildContext context,
-    File file,
-  ) async {
-    final selectedFolder = await showModalBottomSheet<String>(
+    MaterialModel item, {
+    String? activeFolderId,
+  }) async {
+    final controller = Get.find<MaterialsController>();
+    const moveOutSentinel = '__UNORGANIZED__';
+
+    final selectedId = await showModalBottomSheet<String>(
       context: context,
       backgroundColor: const Color(0xFF1E1E1E),
       shape: const RoundedRectangleBorder(
@@ -507,37 +454,105 @@ class FolderDetailPage extends GetView<MaterialsController> {
       ),
       builder: (ctx) => Padding(
         padding: const EdgeInsets.all(16.0),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Simpan ke Folder Mata Kuliah',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 12),
-            ...controller.savedFolders.map((folder) {
-              return ListTile(
-                leading: const Icon(Icons.folder, color: Colors.amber),
-                title: Text(folder),
-                onTap: () => Navigator.pop(ctx, folder),
-              );
-            }),
-          ],
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Pindahkan ke Folder Mata Kuliah',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 12),
+              if (item.folderId != null)
+                ListTile(
+                  leading: const Icon(
+                    Icons.folder_off_outlined,
+                    color: Colors.white60,
+                  ),
+                  title: const Text('Keluarkan dari Folder'),
+                  onTap: () => Navigator.pop(ctx, moveOutSentinel),
+                ),
+              ...controller.savedFolders
+                  .where((f) => f.id != item.folderId)
+                  .map((folder) {
+                return ListTile(
+                  leading: const Icon(Icons.folder, color: Colors.amber),
+                  title: Text(folder.name),
+                  onTap: () => Navigator.pop(ctx, folder.id),
+                );
+              }),
+            ],
+          ),
         ),
       ),
     );
 
-    if (selectedFolder != null) {
-      await Future.delayed(const Duration(milliseconds: 220));
-      await controller.moveFileToFolder(file, selectedFolder);
-      Get.snackbar('Berhasil', 'File dipindahkan ke folder $selectedFolder');
+    if (selectedId == null) return;
+
+    await Future.delayed(const Duration(milliseconds: 220));
+    final targetId = selectedId == moveOutSentinel ? null : selectedId;
+    final ok = await controller.moveMaterialToFolder(
+      item,
+      targetId,
+      activeFolderId: activeFolderId,
+    );
+
+    if (ok) {
+      final folderName = targetId == null
+          ? 'luar folder'
+          : controller.savedFolders
+                  .firstWhereOrNull((f) => f.id == targetId)
+                  ?.name ??
+              'folder';
+      Get.snackbar(
+        'Berhasil',
+        'File dipindahkan ke $folderName',
+        snackPosition: SnackPosition.BOTTOM,
+      );
+    }
+  }
+
+  static Future<void> _konfirmasiHapusFile(
+    BuildContext context,
+    MaterialModel item, {
+    String? activeFolderId,
+  }) async {
+    final yakin = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF1E1E1E),
+        title: const Text('Hapus File?'),
+        content: Text('Hapus file "${item.fileName}" secara permanen?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Batal'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.redAccent,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Hapus'),
+          ),
+        ],
+      ),
+    );
+
+    if (yakin == true) {
+      await Future.delayed(const Duration(milliseconds: 200));
+      await Get.find<MaterialsController>().deleteMaterial(
+        item,
+        activeFolderId: activeFolderId,
+      );
     }
   }
 
   Future<void> _konfirmasiHapusFolder(
     BuildContext context,
-    String folderName,
+    MaterialFolderModel folder,
   ) async {
     final yakin = await showDialog<bool>(
       context: context,
@@ -545,7 +560,7 @@ class FolderDetailPage extends GetView<MaterialsController> {
         backgroundColor: const Color(0xFF1E1E1E),
         title: const Text('Hapus Folder?'),
         content: Text(
-          'Seluruh file di dalam folder "$folderName" juga akan terhapus.',
+          'Seluruh file di dalam folder "${folder.name}" juga akan terhapus.',
         ),
         actions: [
           TextButton(
@@ -566,33 +581,45 @@ class FolderDetailPage extends GetView<MaterialsController> {
 
     if (yakin == true) {
       await Future.delayed(const Duration(milliseconds: 220));
-      await controller.deleteFolder(folderName);
+      await controller.deleteFolder(folder);
     }
   }
+}
 
-  
+class FolderDetailPage extends GetView<MaterialsController> {
+  final MaterialFolderModel folder;
+
+  const FolderDetailPage({super.key, required this.folder});
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      resizeToAvoidBottomInset: false,
       appBar: AppBar(
-        title: Text(folderName),
+        title: Text(folder.name),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.refresh_rounded),
+            tooltip: 'Sinkronkan',
+            onPressed: () =>
+                controller.loadSavedFoldersAndPhotos(activeFolderId: folder.id),
+          ),
           TextButton.icon(
             onPressed: () async {
               final files = await controller.pickAndUploadFiles(
-                targetFolder: folderName,
+                targetFolderId: folder.id,
               );
               if (files.isNotEmpty) {
                 Get.snackbar(
                   'Sukses',
-                  '${files.length} file ditambahkan ke $folderName',
+                  '${files.length} file ditambahkan ke ${folder.name}',
+                  snackPosition: SnackPosition.BOTTOM,
                 );
               }
             },
             icon: const Icon(Icons.add, color: Colors.blueAccent, size: 18),
             label: const Text(
-              'Upload Materi',
+              'Upload',
               style: TextStyle(color: Colors.blueAccent),
             ),
           ),
@@ -603,8 +630,17 @@ class FolderDetailPage extends GetView<MaterialsController> {
         onPressed: () async {
           final savedPath = await Get.to<String>(() => const CameraPage());
           if (savedPath != null) {
-            await controller.moveFileToFolder(File(savedPath), folderName);
-            Get.snackbar('Sukses', 'Foto ditambahkan ke folder $folderName');
+            final uploaded = await controller.uploadScannedFile(
+              savedPath,
+              targetFolderId: folder.id,
+            );
+            if (uploaded != null) {
+              Get.snackbar(
+                'Sukses',
+                'Foto ditambahkan ke folder ${folder.name}',
+                snackPosition: SnackPosition.BOTTOM,
+              );
+            }
           }
         },
         icon: const Icon(Icons.camera_alt, color: Colors.white),
@@ -613,73 +649,113 @@ class FolderDetailPage extends GetView<MaterialsController> {
       body: Obx(() {
         final files = controller.currentFolderFiles;
 
-        if (files.isEmpty) {
-          return const Center(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(Icons.folder_open, size: 64, color: Colors.white38),
-                SizedBox(height: 12),
-                Text(
-                  'Folder ini masih kosong.\nKetuk "+ Upload Materi" di atas atau "Scan Materi" di bawah.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: Colors.white60),
-                ),
-              ],
+        return Column(
+          children: [
+            if (controller.isUploading.value)
+              const LinearProgressIndicator(minHeight: 3),
+            Expanded(
+              child: files.isEmpty
+                  ? const Center(
+                      child: Padding(
+                        padding: EdgeInsets.all(24),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(
+                              Icons.folder_open,
+                              size: 64,
+                              color: Colors.white38,
+                            ),
+                            SizedBox(height: 12),
+                            Text(
+                              'Folder ini masih kosong.\nKetuk "+ Upload" di atas atau "Scan Materi" di bawah.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(color: Colors.white60),
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
+                  : GridView.builder(
+                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
+                      gridDelegate:
+                          const SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: 2,
+                        crossAxisSpacing: 14,
+                        mainAxisSpacing: 14,
+                        childAspectRatio: 0.78,
+                      ),
+                      itemCount: files.length,
+                      itemBuilder: (context, index) {
+                        final item = files[index];
+                        return MaterialsPage._buildFileCard(
+                          context,
+                          item,
+                          onMove: () =>
+                              MaterialsPage._tampilkanDialogPindahFolder(
+                            context,
+                            item,
+                            activeFolderId: folder.id,
+                          ),
+                          onRename: () =>
+                              MaterialsPage._tampilkanDialogRenameFile(
+                            context,
+                            item,
+                            activeFolderId: folder.id,
+                          ),
+                          onDelete: () => MaterialsPage._konfirmasiHapusFile(
+                            context,
+                            item,
+                            activeFolderId: folder.id,
+                          ),
+                        );
+                      },
+                    ),
             ),
-          );
-        }
-
-        return GridView.builder(
-          padding: const EdgeInsets.all(16),
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 2,
-            crossAxisSpacing: 14,
-            mainAxisSpacing: 14,
-            childAspectRatio: 0.78,
-          ),
-          itemCount: files.length,
-          itemBuilder: (context, index) {
-            final file = files[index];
-            return MaterialsPage._buildFileCard(
-              context,
-              file,
-              onRename: () => MaterialsPage._tampilkanDialogRenameFile(
-                context,
-                file,
-                currentFolder: folderName,
-              ),
-              onDelete: () => controller.deleteFile(
-                file,
-                currentFolder: folderName,
-              ),
-            );
-          },
+          ],
         );
       }),
     );
   }
 }
 
-// HALAMAN PREVIEW FOTO FULL SCREEN
 class PhotoPreviewPage extends StatelessWidget {
-  final File photoFile;
+  final MaterialModel material;
 
-  const PhotoPreviewPage({super.key, required this.photoFile});
+  const PhotoPreviewPage({super.key, required this.material});
 
   @override
   Widget build(BuildContext context) {
+    final fullUrl = ApiConfig.resolveFileUrl(material.fileUrl);
+
     return Scaffold(
       backgroundColor: Colors.black,
       appBar: AppBar(
         backgroundColor: Colors.black,
-        title: Text(path.basename(photoFile.path)),
+        title: Text(material.fileName),
       ),
       body: Center(
         child: InteractiveViewer(
           minScale: 0.8,
           maxScale: 4.0,
-          child: Image.file(photoFile),
+          child: Image.network(
+            fullUrl,
+            loadingBuilder: (context, child, progress) {
+              if (progress == null) return child;
+              return const CircularProgressIndicator();
+            },
+            errorBuilder: (_, __, ___) => const Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.broken_image_outlined, size: 56, color: Colors.white54),
+                SizedBox(height: 10),
+                Text(
+                  'Gagal memuat gambar dari server',
+                  style: TextStyle(color: Colors.white60),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -743,10 +819,7 @@ class _MaterialTextInputDialogState extends State<_MaterialTextInputDialog> {
         ),
       ),
       actions: [
-        TextButton(
-          onPressed: () => _tutup(),
-          child: const Text('Batal'),
-        ),
+        TextButton(onPressed: () => _tutup(), child: const Text('Batal')),
         ElevatedButton(
           style: ElevatedButton.styleFrom(
             backgroundColor: Colors.blueAccent,

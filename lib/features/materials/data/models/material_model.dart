@@ -1,28 +1,28 @@
 import 'dart:convert';
 
-class MaterialModel {
+class MaterialFolderModel {
   final String id;
-  final String filePath;
-  final String fileName;
-  final DateTime createdAt;
+  final String name;
+  final int fileCount;
+  final DateTime? createdAt;
 
-  MaterialModel({
+  MaterialFolderModel({
     required this.id,
-    required this.filePath,
-    required this.fileName,
-    required this.createdAt,
+    required this.name,
+    this.fileCount = 0,
+    this.createdAt,
   });
 
-  MaterialModel copyWith({
+  MaterialFolderModel copyWith({
     String? id,
-    String? filePath,
-    String? fileName,
+    String? name,
+    int? fileCount,
     DateTime? createdAt,
   }) {
-    return MaterialModel(
+    return MaterialFolderModel(
       id: id ?? this.id,
-      filePath: filePath ?? this.filePath,
-      fileName: fileName ?? this.fileName,
+      name: name ?? this.name,
+      fileCount: fileCount ?? this.fileCount,
       createdAt: createdAt ?? this.createdAt,
     );
   }
@@ -30,18 +30,95 @@ class MaterialModel {
   Map<String, dynamic> toMap() {
     return {
       'id': id,
-      'filePath': filePath,
+      'name': name,
+      'fileCount': fileCount,
+      if (createdAt != null) 'createdAt': createdAt!.toIso8601String(),
+    };
+  }
+
+  factory MaterialFolderModel.fromMap(Map<String, dynamic> map) {
+    return MaterialFolderModel(
+      id: map['id']?.toString() ?? '',
+      name: map['name']?.toString() ?? '',
+      fileCount: (map['fileCount'] as num?)?.toInt() ?? 0,
+      createdAt: map['createdAt'] != null
+          ? DateTime.tryParse(map['createdAt'].toString())?.toLocal()
+          : null,
+    );
+  }
+}
+
+class MaterialModel {
+  final String id;
+  final String? folderId;
+  final String fileName;
+  final String fileUrl;
+  final String mimeType;
+  final int fileSize;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+
+  MaterialModel({
+    required this.id,
+    this.folderId,
+    required this.fileName,
+    required this.fileUrl,
+    required this.mimeType,
+    required this.fileSize,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+
+  bool get isImage {
+    if (mimeType.toLowerCase().startsWith('image/')) return true;
+    final lower = fileName.toLowerCase();
+    return lower.endsWith('.jpg') ||
+        lower.endsWith('.jpeg') ||
+        lower.endsWith('.png') ||
+        lower.endsWith('.webp') ||
+        lower.endsWith('.gif') ||
+        lower.endsWith('.bmp');
+  }
+
+  String get readableSize {
+    if (fileSize < 1024) return '$fileSize B';
+    if (fileSize < 1024 * 1024) {
+      return '${(fileSize / 1024).toStringAsFixed(1)} KB';
+    }
+    return '${(fileSize / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+
+  Map<String, dynamic> toMap() {
+    return {
+      'id': id,
+      'folderId': folderId,
       'fileName': fileName,
-      'createdAt': createdAt.millisecondsSinceEpoch,
+      'fileUrl': fileUrl,
+      'mimeType': mimeType,
+      'fileSize': fileSize,
+      'createdAt': createdAt.toIso8601String(),
+      'updatedAt': updatedAt.toIso8601String(),
     };
   }
 
   factory MaterialModel.fromMap(Map<String, dynamic> map) {
+    final created = map['createdAt'] != null
+        ? DateTime.tryParse(map['createdAt'].toString())?.toLocal() ??
+            DateTime.now()
+        : DateTime.now();
+    final updated = map['updatedAt'] != null
+        ? DateTime.tryParse(map['updatedAt'].toString())?.toLocal() ?? created
+        : created;
+
     return MaterialModel(
-      id: map['id'] ?? '',
-      filePath: map['filePath'] ?? '',
-      fileName: map['fileName'] ?? '',
-      createdAt: DateTime.fromMillisecondsSinceEpoch(map['createdAt']),
+      id: map['id']?.toString() ?? '',
+      folderId: map['folderId']?.toString(),
+      fileName: map['fileName']?.toString() ?? '',
+      fileUrl: map['fileUrl']?.toString() ?? '',
+      mimeType: map['mimeType']?.toString() ?? 'application/octet-stream',
+      fileSize: (map['fileSize'] as num?)?.toInt() ?? 0,
+      createdAt: created,
+      updatedAt: updated,
     );
   }
 

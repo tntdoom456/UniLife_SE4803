@@ -9,6 +9,7 @@ import '../../features/schedule/data/repositories/schedule_repository.dart';
 import '../../features/schedule/presentation/controllers/schedule_controller.dart';
 import '../../features/wellness/data/repositories/wellness_repository.dart';
 import '../../features/wellness/presentation/controllers/wellness_controller.dart';
+import '../../features/materials/data/repositories/materials_repository.dart';
 
 class MainBinding extends Bindings {
   @override
@@ -23,6 +24,10 @@ class MainBinding extends Bindings {
     );
     Get.put<WellnessRepository>(
       WellnessRepository(Get.find<ApiClient>()),
+      permanent: true,
+    );
+    Get.put<MaterialsRepository>(
+      MaterialsRepository(Get.find<ApiClient>()),
       permanent: true,
     );
 

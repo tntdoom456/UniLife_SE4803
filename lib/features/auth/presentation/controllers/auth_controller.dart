@@ -8,6 +8,7 @@ import '../../../schedule/presentation/controllers/schedule_controller.dart';
 import '../../../wellness/presentation/controllers/wellness_controller.dart';
 import '../../data/models/user_model.dart';
 import '../../data/repositories/auth_repository.dart';
+import '../../../materials/presentation/controllers/materials_controller.dart';
 
 class AuthController extends GetxController {
   final AuthRepository _authRepository = Get.find<AuthRepository>();
@@ -26,6 +27,9 @@ class AuthController extends GetxController {
   Future<void> _clearFeatureControllers() async {
     if (Get.isRegistered<ScheduleController>()) {
       await Get.find<ScheduleController>().clearLocalState();
+    }
+    if (Get.isRegistered<MaterialsController>()) {
+      await Get.find<MaterialsController>().clearLocalState();
     }
     if (Get.isRegistered<WellnessController>()) {
       await Get.find<WellnessController>().clearLocalState();
